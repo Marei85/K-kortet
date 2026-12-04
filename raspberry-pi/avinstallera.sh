@@ -2,6 +2,10 @@
 # Tar bort det som installera.sh lade till. Chromium och automatisk inloggning lämnas kvar.
 set -euo pipefail
 
+# stoppa skärmen som körs nu (startskriptet startar annars om Chromium)
+pkill -f "$HOME/.local/bin/kokortet-skarm" 2>/dev/null || true
+pkill -f "user-data-dir=$HOME/.config/kokortet/chromium" 2>/dev/null || true
+
 rm -f "$HOME/.local/bin/kokortet-skarm" \
       "$HOME/.config/autostart/kokortet-skarm.desktop" \
       "$HOME/.config/autostart/kokortet-unclutter.desktop"

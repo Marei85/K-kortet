@@ -59,21 +59,28 @@ for _ in \$(seq 1 60); do
   sleep 2
 done
 
-# en strömavbrottsomstart ska inte ge rutan "Återställ sidor?"
+# Bara själva väntrumsskärmen ska synas: kioskläge i helskärm, utan adressfält,
+# flikar, menyer, översättningsrad eller "Återställ sidor?". Om Chromium
+# kraschar startas den om direkt, så att skrivbordet aldrig blir kvar på TV:n.
 PREFS="\$PROFIL/Default/Preferences"
-if [ -f "\$PREFS" ]; then
-  sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"[A-Za-z]*"/"exit_type":"Normal"/' "\$PREFS"
-fi
-
-exec $CHROMIUM \\
-  --kiosk "\$URL" \\
-  --user-data-dir="\$PROFIL" \\
-  --noerrdialogs --disable-infobars --no-first-run \\
-  --autoplay-policy=no-user-gesture-required \\
-  --password-store=basic \\
-  --disable-translate --disable-features=Translate \\
-  --check-for-update-interval=31536000 \\
-  --ozone-platform-hint=auto
+while true; do
+  # en strömavbrottsomstart ska inte ge rutan "Återställ sidor?"
+  if [ -f "\$PREFS" ]; then
+    sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"[A-Za-z]*"/"exit_type":"Normal"/' "\$PREFS"
+  fi
+  $CHROMIUM \\
+    --kiosk --start-fullscreen "\$URL" \\
+    --user-data-dir="\$PROFIL" \\
+    --noerrdialogs --disable-infobars --no-first-run --no-default-browser-check \\
+    --disable-session-crashed-bubble --hide-crash-restore-bubble \\
+    --disable-translate --disable-features=Translate,TranslateUI \\
+    --disable-pinch --overscroll-history-navigation=0 \\
+    --autoplay-policy=no-user-gesture-required \\
+    --password-store=basic \\
+    --check-for-update-interval=31536000 \\
+    --ozone-platform-hint=auto
+  sleep 3
+done
 EOF
 chmod +x "$LAUNCHER"
 

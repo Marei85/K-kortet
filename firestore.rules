@@ -18,7 +18,8 @@ service cloud.firestore {
       return v is string && v.size() <= max;
     }
 
-    // Inställningar: alla skärmar läser, bara inloggad personal sparar.
+    // Inställningar (config/main) och vem som sitter vid vilken disk (config/desks):
+    // alla skärmar läser, bara inloggad personal sparar.
     match /config/{docId} {
       allow read: if true;
       allow write: if isStaff();
@@ -31,7 +32,9 @@ service cloud.firestore {
     match /tickets/{ticketId} {
       allow read: if true;
       allow create: if isStaff() || (
-        request.resource.data.keys().hasOnly(['day', 'seq', 'brand', 'purpose', 'name', 'status', 'createdAt', 'source'])
+        request.resource.data.keys().hasOnly(['day', 'seq', 'brand', 'purpose', 'name', 'status', 'createdAt', 'source', 'booked', 'bookedAt'])
+        && (!('booked' in request.resource.data) || request.resource.data.booked is bool)
+        && (!('bookedAt' in request.resource.data) || request.resource.data.bookedAt is number)
         && request.resource.data.status == 'waiting'
         && request.resource.data.source == 'terminal'
         && shortText(request.resource.data.day, 10)
@@ -45,6 +48,7 @@ service cloud.firestore {
     }
 
     // Personuppgifter: fullständigt namn, mobilnummer och registreringsnummer.
+    // Terminalen frågar inte längre efter mobilnummer och skickar ett tomt fält.
     // Terminalen får lämna in dem vid incheckningen men aldrig läsa eller ändra dem.
     // Bara inloggad personal kan läsa.
     match /private/{ticketId} {

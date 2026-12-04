@@ -333,6 +333,39 @@ body.customer #nav{display:none}
 .login form::before{content:"";position:absolute;inset:0 0 auto;height:8px;background:var(--yellow)}
 .login h2{font-size:26px}
 .who-pill{display:inline-flex;align-items:center;gap:8px}
+/* the waiting-room screen is one fixed screen: never scrolls, what does not fit is cut, not pushed below */
+body:has(.tv-wrap){overflow:hidden}
+body:has(.tv-wrap) #app{height:100vh;height:100dvh;min-height:0;overflow:hidden}
+body:has(.tv-wrap) #view{min-height:0;overflow:hidden}
+.tv-wrap{min-height:0;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+.tv-calls,.tv-side{min-height:0;overflow:hidden}
+.tv-sound-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.tv-sound-row>span:first-child{display:flex;flex-direction:column}
+.tv-sound-row .muted{font-size:13px}
+/* bokad tid */
+.t-times{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}
+.t-time{border:0;border-radius:16px;background:var(--surface);color:var(--ink);font-size:26px;font-weight:700;min-height:76px;cursor:pointer;font-variant-numeric:tabular-nums}
+.t-time:hover{background:var(--surface-2)}
+.t-time.other{font-size:17px;color:var(--muted)}
+.bk{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;padding:3px 9px;border-radius:99px;background:var(--chip);color:var(--navy);white-space:nowrap}
+.bk.soon{background:var(--c-blue)}
+.bk.due{background:var(--warn-fill)}
+.bk.late{background:var(--bad-fill)}
+.book-panel{border:3px solid var(--warn-fill)}
+.book-panel h3{margin:0;font-size:16px}
+.book-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center}
+.book-item .sub{font-size:13px;color:var(--muted)}
+/* diskar och medarbetare */
+.desk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.desk-tile{border:2px solid var(--line);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:4px;background:var(--surface);color:var(--ink);text-align:left;font:inherit;cursor:pointer;min-height:72px}
+.desk-tile b{font-size:15px}
+.desk-tile span{font-size:13px;color:var(--muted)}
+.desk-tile.free span{color:var(--ok)}
+.desk-tile.mine{border-color:var(--ok-fill);background:var(--surface-2)}
+.desk-tile.mine span{color:var(--ink);font-weight:700}
+.desk-tile:disabled{cursor:default}
+.takeover{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:14px;background:var(--surface-2)}
+.s-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
 </style>
 </head>
 <body>
@@ -382,7 +415,9 @@ const DEFAULT_CONFIG = {
   desks: [
     { id:'d1', name:'Disk 1', location:'Receptionen, vänster sida', dir:'left' },
     { id:'d2', name:'Disk 2', location:'Receptionen, höger sida', dir:'right' },
-    { id:'u1', name:'Utlämningen', location:'Glasdörren mot parkering P2', dir:'straight' },
+    { id:'u1', name:'Utlämning 1', location:'Glasdörren mot parkering P2', dir:'straight' },
+    { id:'u2', name:'Utlämning 2', location:'Glasdörren mot parkering P2', dir:'straight' },
+    { id:'u3', name:'Utlämning 3', location:'Glasdörren mot parkering P2', dir:'straight' },
     { id:'v1', name:'Verkstadsdisken', location:'Genom korridoren till höger', dir:'right' },
     { id:'g1', name:'Carglass-disken', location:'Hall B, vid port 3', dir:'left' }
   ],
@@ -397,6 +432,7 @@ const DEFAULT_CONFIG = {
   retentionDays:30,
   follow:{ enabled:true, url:'' },
   callText:'{halsning} {namn} – du har grönt ljus till {disk}',
+  staffList:[],
 };
 const COLORS = { amber:'Gul', teal:'Petrol', red:'Röd', blue:'Blå', green:'Grön', violet:'Magenta' };
 const WM = '<span class="wm" role="img" aria-label="kvdbil"><svg viewBox="1099 643 90 28" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M1116.03 651.655 1109.85 651.655 1104.55 658.853 1104.55 645 1099 645 1099 671 1104.55 671 1104.55 662.926 1110.35 671 1117 671 1109.24 660.87Z" fill="currentColor" fill-rule="evenodd"></path><path d="M1178.5 651.763C1177.59 651.763 1176.75 651.483 1176.03 651L1176 651 1176 671 1181 671 1181 651 1180.97 651C1180.25 651.483 1179.4 651.763 1178.5 651.763Z" fill="currentColor" fill-rule="evenodd"></path><path d="M1183 645 1189 645 1189 671 1183 671Z" fill="currentColor" fill-rule="evenodd"></path><path d="M1178.5 643C1176.57 643 1175 644.795 1175 647 1175 649.205 1176.57 651 1178.5 651 1180.43 651 1182 649.207 1182 647 1182 644.795 1180.43 643 1178.5 643ZM1178.5 648.73C1177.67 648.73 1176.99 647.954 1176.99 647 1176.99 646.046 1177.67 645.27 1178.5 645.27 1179.33 645.27 1180.01 646.046 1180.01 647 1180.01 647.954 1179.33 648.73 1178.5 648.73Z" fill="currentColor" fill-rule="evenodd"></path><path d="M1165.19 651.459C1163.41 651.459 1161.74 651.934 1160.3 652.761L1160.3 645 1155 645 1155 671 1160.3 671 1160.3 669.694C1161.74 670.521 1163.41 670.995 1165.19 670.995 1170.61 670.995 1175 666.623 1175 661.227 1175 655.831 1170.61 651.459 1165.19 651.459ZM1165.13 665.721C1162.64 665.721 1160.63 663.714 1160.63 661.239 1160.63 658.764 1162.64 656.757 1165.13 656.757 1167.61 656.757 1169.63 658.764 1169.63 661.239 1169.63 663.714 1167.61 665.721 1165.13 665.721Z" fill="currentColor" fill-rule="evenodd"></path><path d="M1146.69 652.73C1145.26 651.922 1143.6 651.459 1141.84 651.459 1136.4 651.459 1132 655.831 1132 661.227 1132 666.621 1136.4 670.995 1141.84 670.995 1143.6 670.995 1145.26 670.533 1146.69 669.724L1146.69 671 1152 671 1152 645 1146.69 645 1146.69 652.73ZM1141.9 665.721C1139.41 665.721 1137.39 663.714 1137.39 661.239 1137.39 658.764 1139.41 656.757 1141.9 656.757 1144.39 656.757 1146.41 658.764 1146.41 661.239 1146.41 663.714 1144.39 665.721 1141.9 665.721Z" fill="currentColor" fill-rule="evenodd"></path><path d="M1127.86 651 1124.5 662.406 1121.14 651 1116 651 1121.9 671 1121.97 671 1127.03 671 1127.1 671 1133 651Z" fill="currentColor" fill-rule="evenodd"></path></svg></span>';
@@ -419,8 +455,9 @@ const clone = o => JSON.parse(JSON.stringify(o));
 
 const S = {
   cfg:null, tickets:[], loaded:false, view:'personal', day:dayStr(),
-  term:{ step:'brand', brand:null, purpose:null, result:null, resetAt:0 },
-  staff:{ desk:ls.get('desk',''), brands:ls.get('brands',null), tab:'waiting', transferId:null, confirmClear:false },
+  term:{ step:'brand', brand:null, purpose:null, result:null, resetAt:0, booked:false, bookedAt:null },
+  staff:{ me:ls.get('me',''), brands:ls.get('brands',null), tab:'waiting', transferId:null, confirmClear:false, takeover:null },
+  occ:{}, bookSeen:null, bookDue:null,
   draft:null, dirty:false, seen:{}, firstSnap:true, sound:false, audio:null, navOpen:false, unsubT:null, followId:null, notify:false, alerts:false,
   user:null, authReady:false, raw:[], priv:{}, unsubP:null, followDay:null, followBrand:null
 };
@@ -464,6 +501,12 @@ function fireStore(db){
     },
     remove(id){ const b = db.batch(); b.delete(db.doc('tickets/'+id)); b.delete(db.doc('private/'+id)); return b.commit(); },
     saveConfig(c){ return db.doc('config/main').set(c); },
+    /* config/desks: { deskId: { by:'Anna', since:ms } } – vem som sitter vid vilken disk */
+    watchDesks(cb, err){ return db.doc('config/desks').onSnapshot(s => cb(s.exists ? s.data() : {}), err); },
+    setDesks(patch){
+      const del = firebase.firestore.FieldValue.delete();
+      return db.doc('config/desks').set(Object.fromEntries(Object.entries(patch).map(([k,v]) => [k, v || del])), { merge:true });
+    },
     async prune(cutoff){
       let n = 0;
       for (const col of ['tickets','private']){
@@ -477,7 +520,7 @@ function fireStore(db){
 }
 const fbConfigured = () => !!(FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId && window.firebase);
 function memStore(){
-  let cfg = null, rows = [], tl = [], cl = [];
+  let cfg = null, rows = [], tl = [], cl = [], occ = {}, dl = [];
   const emitT = () => tl.forEach(f => f.cb(rows.filter(r => r.day===f.day).map(r => ({...r})), {fromCache:false}));
   const emitC = () => cl.forEach(f => f(cfg && clone(cfg), {fromCache:false}));
   return {
@@ -490,6 +533,8 @@ function memStore(){
     async update(id, p){ const r = rows.find(x => x.id===id); if (r) Object.assign(r, p); emitT(); },
     async remove(id){ rows = rows.filter(x => x.id!==id); emitT(); },
     async saveConfig(c){ cfg = clone(c); emitC(); },
+    watchDesks(cb){ dl.push(cb); setTimeout(() => cb(clone(occ))); return () => {}; },
+    async setDesks(patch){ for (const [k,v] of Object.entries(patch)) v ? occ[k] = v : delete occ[k]; dl.forEach(f => f(clone(occ))); },
     async prune(){ return 0; }
   };
 }
@@ -549,7 +594,32 @@ function callText(t, who = 'screen', html = false){
 }
 const greet = () => { const h = new Date().getHours(); return h < 10 ? 'God morgon' : h < 18 ? 'Hej' : 'God kväll'; };
 const dirOf = d => DIRS[d?.dir] || null;
-const waiting = bId => S.tickets.filter(t => t.status==='waiting' && (!bId || t.brand===bId)).sort((a,b) => a.createdAt-b.createdAt);
+/* Kundens plats i kön: bokade kunder går före drop in, i ordning efter bokad tid.
+   Bokade utan känd tid kommer efter de med tid. Drop in i den ordning de checkade in. */
+const NO_TIME = 9e15;
+const queueOrder = (a,b) => (!!b.booked - !!a.booked) || ((a.bookedAt || NO_TIME) - (b.bookedAt || NO_TIME)) || (a.createdAt - b.createdAt);
+const waiting = bId => S.tickets.filter(t => t.status==='waiting' && (!bId || t.brand===bId)).sort(queueOrder);
+const aheadOf = t => Math.max(0, waiting(t.brand).findIndex(x => x.id===t.id));
+const askBooking = b => b?.askBooking !== false;
+/* Hur bokningen ligger till just nu: om 12 min, nu (±5 min) eller 8 min sen */
+function bookState(t, now = Date.now()){
+  if (!t.booked) return null;
+  if (!t.bookedAt) return { cls:'', txt:'Bokad, tid okänd', short:'Bokad' };
+  const d = Math.round((t.bookedAt - now) / 60000), at = clock(t.bookedAt);
+  if (d > 5) return { cls: d <= 15 ? 'soon' : '', txt:`Bokad ${at} · om ${d} min`, short:`Bokad ${at}` };
+  if (d >= -5) return { cls:'due', txt:`Bokad ${at} · nu`, short:`Bokad ${at}` };
+  return { cls:'late', txt:`Bokad ${at} · ${-d} min sen`, short:`Bokad ${at}` };
+}
+const bookPill = t => { const s = bookState(t); return s ? `<span class="bk ${s.cls}">${esc(s.txt)}</span>` : ''; };
+/* Diskar: vem sitter var (S.occ från config/desks) */
+const myDesk = () => S.staff.me ? (Object.entries(S.occ).find(([id,o]) => o?.by === S.staff.me && desk(id)) || [])[0] || '' : '';
+/* "Utlämning 2" → "Utlämningen" när det finns flera numrerade diskar med samma namn */
+function deskArea(d){
+  if (!d) return '';
+  const base = d.name.replace(/\s*\d+$/, '');
+  if (base === d.name || cfg().desks.filter(x => x.name.replace(/\s*\d+$/, '') === base).length < 2) return d.name;
+  return /n$/.test(base) ? base : base + 'en';
+}
 function avgService(bId){
   const d = S.tickets.filter(t => t.brand===bId && t.status==='done' && t.doneAt && (t.servedAt || t.calledAt));
   if (d.length < 2) return 6;
@@ -557,8 +627,7 @@ function avgService(bId){
   return Math.min(30, Math.max(2, m));
 }
 function estWait(bId, ahead){
-  const activeDesks = new Set(S.tickets.filter(t => t.brand===bId && ['called','serving'].includes(t.status)).map(t => t.desk)).size || 1;
-  return Math.round(ahead * avgService(bId) / activeDesks);
+  const activeDesks = new Set(S.tickets.filter(t => t.brand===bId && ['called','serving'].includes(t.status)).map(t => t.desk)).size || 1;  return Math.round(ahead * avgService(bId) / activeDesks);
 }
 const waitLabel = m => m <= 1 ? 'strax' : `ca ${m} min`;
 function nextSeq(bId){ return S.tickets.filter(t => t.brand===bId).reduce((m,t) => Math.max(m, t.seq||0), 0) + 1; }
@@ -598,25 +667,36 @@ function detectCalls(rows){
 }
 
 /* ---------- Announcements ---------- */
+/* Signal när en kund ropas: ett kort, glatt klockspel uppåt i dur (C–E–G–C), mjukt och på drygt en sekund,
+   så att det märks utan att ta över rummet. Ingen uppläsning: datorröster lät hackigt och robotaktigt. */
+const CHIME_NOTES = [523.25, 659.25, 783.99, 1046.5];      // C5 E5 G5 C6
+const CHIME_STEP = .13;                                      // sekunder mellan tonerna
+const CHIME_VIBRATION = [90, 40, 90, 40, 90, 40, 260];     // samma rytm i mobilen: ta-ta-ta-taaa
 function chime(){
   if (!S.audio) return;
-  const ctx = S.audio, now = ctx.currentTime;
-  [[880,0],[660,.32]].forEach(([f,o]) => {
-    const osc = ctx.createOscillator(), g = ctx.createGain();
-    osc.type = 'sine'; osc.frequency.value = f;
-    g.gain.setValueAtTime(0, now+o); g.gain.linearRampToValueAtTime(.35, now+o+.02); g.gain.exponentialRampToValueAtTime(.001, now+o+1.1);
-    osc.connect(g).connect(ctx.destination); osc.start(now+o); osc.stop(now+o+1.2);
+  const ctx = S.audio;
+  try { ctx.resume?.()?.catch?.(() => {}); } catch {}
+  const t0 = ctx.currentTime + .02;
+  const out = ctx.createGain(), soft = ctx.createBiquadFilter();
+  out.gain.value = .5; soft.type = 'lowpass'; soft.frequency.value = 3200;
+  out.connect(soft).connect(ctx.destination);
+  CHIME_NOTES.forEach((f, i) => {
+    const at = t0 + i * CHIME_STEP, len = i === CHIME_NOTES.length - 1 ? 1.1 : .55;
+    [[f, .32], [f * 2, .06]].forEach(([freq, peak]) => {   // grundton + svag överton = klockklang
+      const osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.type = 'sine'; osc.frequency.value = freq;
+      g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(peak, at + .012); g.gain.exponentialRampToValueAtTime(.0008, at + len);
+      osc.connect(g).connect(out); osc.start(at); osc.stop(at + len + .05);
+    });
   });
 }
+/* A call shows on the screen until staff mark the customer as here, or for at most 30 s.
+   "Ropa igen" sets calledAt again, so the call shows for another 30 s. */
+const CALL_SHOW_MS = 30000;
+const onScreen = t => t.status === 'called' && Date.now() - (t.calledAt || 0) < CALL_SHOW_MS;
 function announce(list){
   S.justCalled = new Set(list.map(t => t.id));
-  if (S.view === 'skarm' && S.sound){
-    chime();
-    try {
-      const say = list.map(t => callText(t, 'speech')).join('. ');
-      setTimeout(() => { const u = new SpeechSynthesisUtterance(say); u.lang = 'sv-SE'; u.rate = .95; speechSynthesis.speak(u); }, 900);
-    } catch {}
-  }
+  if (S.view === 'skarm' && cfg().tvSound !== false && ensureAudio()) chime();
   if (S.view === 'terminal') $('#t-ticker')?.classList.add('flash');
   if (S.view === 'folj' && S.followId){
     const mine = list.find(t => t.id === S.followId);
@@ -698,24 +778,32 @@ function terminalHTML(){
     <div class="t-head"><h1>${esc(b.name)}: vad ska du göra?</h1></div>
     <div class="t-purposes">${b.purposes.filter(p => p.enabled).map(p => `
       <button class="t-purpose" data-act="t-purpose" data-id="${p.id}" style="${bvar(b)}"><b>${esc(p.label)}</b><span>${esc(p.hint||'')}</span></button>`).join('')}</div>`;
+  } else if (T.step==='booking'){
+    const crumb = `<div class="t-crumb"><span class="pill" style="${bvar(b)}"><span class="dot"></span>${esc(b.name)}</span><b>${esc(p?.label||'')}</b></div>`;
+    body = `<button class="btn t-back" data-act="t-back">← Tillbaka</button>${crumb}` + (!T.pickTime
+      ? `<div class="t-head"><h1>Har du en bokad tid?</h1><p>Kunder med bokad tid tas emot först.</p></div>
+        <div class="t-purposes">
+          <button class="t-purpose" data-act="t-booked" style="${bvar(b)}"><b>Ja, jag har en bokad tid</b><span>Välj tiden på nästa sida</span></button>
+          <button class="t-purpose" data-act="t-dropin" style="${bvar(b)}"><b>Nej, jag kommer utan bokning</b><span>Drop in: du får nästa lediga plats i kön</span></button>
+        </div>`
+      : `<div class="t-head"><h1>Vilken tid har du bokat?</h1></div>
+        <div class="t-times">${bookTimes().map(at => `<button class="t-time num" data-act="t-time" data-id="${at}">${clock(at)}</button>`).join('')}
+          <button class="t-time other" data-act="t-time" data-id="">Jag minns inte tiden</button></div>`);
   } else if (T.step==='details'){
     body = `<button class="btn t-back" data-act="t-back">← Tillbaka</button>
-    <div class="t-crumb"><span class="pill" style="${bvar(b)}"><span class="dot"></span>${esc(b.name)}</span><b>${esc(p?.label||'')}</b></div>
+    <div class="t-crumb"><span class="pill" style="${bvar(b)}"><span class="dot"></span>${esc(b.name)}</span><b>${esc(p?.label||'')}</b>${T.booked ? `<span class="bk due">${T.bookedAt ? 'Bokad ' + clock(T.bookedAt) : 'Bokad tid'}</span>` : ''}</div>
     <div class="t-head"><h1>Vad heter du?</h1><p>Ditt namn visas på skärmen när det är din tur.</p></div>
     <form class="t-form" id="t-form" autocomplete="off">
       <div class="field"><label for="t-name">För- och efternamn</label>
         <input class="input" id="t-name" maxlength="40" required autocapitalize="words" enterkeyhint="next" placeholder="Anna Andersson"></div>
-      <div class="field"><label for="t-phone">Mobilnummer</label>
-        <input class="input num" id="t-phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="16" enterkeyhint="next" placeholder="070-123 45 67">
-        <span class="muted" style="font-size:16px">Vi använder numret om vi behöver nå dig under besöket. Numret raderas när besöket är klart.</span></div>
       <div class="field"><label for="t-reg">Registreringsnummer <span class="muted">(valfritt)</span></label>
         <input class="input num" id="t-reg" maxlength="7" autocapitalize="characters" enterkeyhint="done" placeholder="ABC 123" style="text-transform:uppercase;letter-spacing:.08em"></div>
       <button class="btn primary" type="submit">Ställ mig i kö</button>
     </form>`;
   } else if (T.step==='done'){
     const t = T.result, tb = brand(t.brand), tp = purposeOf(t);
-    const ahead = waiting(t.brand).filter(x => x.createdAt < t.createdAt).length;
-    body = `<div class="t-head"><h1>Klart, ${esc(t.name.split(' ')[0])}! Du står i kö.</h1></div>
+    const ahead = S.tickets.some(x => x.id===t.id) ? aheadOf(t) : waiting(t.brand).filter(x => queueOrder(x, t) < 0).length;
+    body = `<div class="t-head"><h1>Klart, ${esc(t.name.split(' ')[0])}! Du står i kö.</h1>${t.booked ? `<p>Du har bokad tid${t.bookedAt ? ' kl. ' + clock(t.bookedAt) : ''} och tas emot före kunder utan bokning.</p>` : ''}</div>
     <div class="t-done">
       <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
       <div class="t-ticket" style="${bvar(tb)};flex:1">
@@ -732,7 +820,7 @@ function terminalHTML(){
       <div class="t-steps">
         <div class="t-step"><i>1</i><div><b>${esc(tb.waitText || 'Ta plats i väntrummet')}</b><span class="muted">${ahead===0 ? 'Du är först i kön.' : `${ahead} före dig, ${waitLabel(estWait(t.brand, ahead))}.`}</span></div></div>
         <div class="t-step"><i>2</i><div><b>Håll utkik på skärmen${followOn() ? ' eller i mobilen' : ''}</b><span class="muted">${followOn() ? 'Ditt namn visas med en ljudsignal, och mobilen plingar om du har skannat koden.' : 'Ditt namn visas med en ljudsignal när det är din tur.'}</span></div></div>
-        <div class="t-step"><i>3</i><div><b>Gå dit skärmen visar</b><span class="muted">${tp?.desk && desk(tp.desk) ? `Troligen ${esc(desk(tp.desk).name)}: ${esc(desk(tp.desk).location)}.` : 'Skärmen visar vilken disk du ska gå till.'}</span></div></div>
+        <div class="t-step"><i>3</i><div><b>Gå dit skärmen visar</b><span class="muted">${tp?.desk && desk(tp.desk) ? `Troligen ${esc(deskArea(desk(tp.desk)))}: ${esc(desk(tp.desk).location)}.` : 'Skärmen visar vilken disk du ska gå till.'}</span></div></div>
         <div class="t-reset"><button class="btn" data-act="t-reset">Klar</button><span id="t-count"></span></div>
       </div>
     </div>`;
@@ -744,7 +832,7 @@ function updateTerminal(){
     const n = waiting(el.dataset.q).length;
     el.innerHTML = n ? `<span class="dot" style="${bvar(brand(el.dataset.q))}"></span>${n} väntar · ${waitLabel(estWait(el.dataset.q, n))}` : `<span class="dot" style="--b:var(--ok-fill)"></span>Ingen kö just nu`;
   });
-  const called = S.tickets.filter(t => t.status==='called').sort((a,b) => b.calledAt-a.calledAt).slice(0,4);
+  const called = S.tickets.filter(onScreen).sort((a,b) => b.calledAt-a.calledAt).slice(0,4);
   const tk = $('#t-ticker');
   if (tk) tk.innerHTML = `<span class="label">Välkommen fram</span><div class="t-ticker-items">${called.length ? called.map(t => `<span><b>${esc(shortName(t.name))}</b>${dirOf(desk(t.desk))?.[0] || '→'} ${esc(desk(t.desk)?.name || '')}</span>`).join('') : '<span>Vi ropar snart nästa kund</span>'}</div>`;
 }
@@ -754,30 +842,94 @@ async function termSubmit(e){
   const name = $('#t-name').value.trim().replace(/\s+/g,' ');
   if (name.length < 2){ toast('Skriv ditt namn så vi kan ropa dig.'); $('#t-name').focus(); return; }
   const reg = $('#t-reg').value.toUpperCase().replace(/[^A-ZÅÄÖ0-9]/g,'').slice(0,6);
-  const phone = normPhone($('#t-phone').value);
-  if (!phone){ toast(phone === '' ? 'Skriv ditt mobilnummer, till exempel 070-123 45 67.' : 'Kontrollera mobilnumret, till exempel 070-123 45 67.'); $('#t-phone').focus(); return; }
   const t = { id:`${S.day}-${uid()}`, day:S.day, seq:nextSeq(S.term.brand), brand:S.term.brand, purpose:S.term.purpose,
-    name, regnr:reg, phone, status:'waiting', createdAt:Date.now(), source:'terminal' };
+    name, regnr:reg, status:'waiting', createdAt:Date.now(), source:'terminal' };
+  if (S.term.booked){ t.booked = true; if (S.term.bookedAt) t.bookedAt = S.term.bookedAt; }
   const btn = e.submitter; if (btn) btn.disabled = true;
   if (await write(() => store.add(t))){ S.term.result = t; termGo('done'); }
   else if (btn) btn.disabled = false;
 }
-function termReset(){ S.term = { step:'brand', brand:null, purpose:null, result:null, resetAt:0 }; renderView(); }
+function termReset(){ S.term = { step:'brand', brand:null, purpose:null, result:null, resetAt:0, booked:false, bookedAt:null }; renderView(); }
+/* Tider att välja som bokad tid: varje kvart från en timme bakåt till två timmar framåt, samma dag */
+function bookTimes(now = Date.now()){
+  const Q = 15*60000, out = [], end = Math.min(now + 120*60000, new Date(now).setHours(23,59,0,0));
+  for (let at = Math.floor((now - 60*60000) / Q) * Q; at <= end; at += Q) if (dayStr(at) === dayStr(now)) out.push(at);
+  return out;
+}
+/* Efter syftet: fråga om bokad tid om företaget vill det, annars direkt till namnet */
+function termAfterPurpose(){ S.term.booked = false; S.term.bookedAt = null; S.term.pickTime = false; termGo(askBooking(brand(S.term.brand)) ? 'booking' : 'details'); }
 
 /* ---------- Personal ---------- */
 function myBrands(){ return S.staff.brands || cfg().brands.map(b => b.id); }
+function meField(){
+  const list = (cfg().staffList || []).filter(Boolean), me = S.staff.me;
+  if (!list.length) return `<input class="input" id="s-me" maxlength="30" autocomplete="off" placeholder="Ditt namn" value="${esc(me)}">
+    <span class="muted" style="font-size:13px">Lägg in medarbetarnas namn under Inställningar, så kan ni välja i en lista.</span>`;
+  const names = me && !list.includes(me) ? [...list, me] : list;
+  return `<select class="input" id="s-me"><option value="">Välj ditt namn…</option>${names.map(n => `<option ${n===me?'selected':''}>${esc(n)}</option>`).join('')}</select>`;
+}
+function desksHTML(){
+  const me = S.staff.me, mine = myDesk(), now = Date.now(), to = S.staff.takeover;
+  const atDesk = id => S.tickets.filter(t => t.desk===id && ['called','serving'].includes(t.status)).length;
+  const tiles = cfg().desks.map(d => {
+    const o = S.occ[d.id], isMine = o?.by && o.by === me;
+    const txt = isMine ? 'Du sitter här' : o?.by ? `${esc(o.by)} · sedan ${clock(o.since)}` : 'Ledig';
+    return `<button class="desk-tile ${isMine ? 'mine' : o?.by ? '' : 'free'}" data-act="desk-take" data-id="${d.id}" ${!me || isMine ? 'disabled' : ''}
+      aria-label="${esc(d.name)}: ${isMine ? 'du sitter här' : o?.by ? esc(o.by) + ' sitter här' : 'ledig'}"><b>${esc(d.name)}</b><span>${txt}</span></button>`;
+  }).join('');
+  const o = to && S.occ[to];
+  return `<div class="desk-grid">${tiles}</div>
+    ${o ? `<div class="takeover"><span><b>${esc(o.by)}</b> sitter vid ${esc(desk(to)?.name || '')} sedan ${clock(o.since)}. Vill du ta över disken?</span>
+      <div class="btn-row"><button class="btn sm primary" data-act="desk-takeover">Ja, ta över</button><button class="btn sm ghost" data-act="desk-cancel">Avbryt</button></div></div>` : ''}
+    ${!me ? `<span class="muted" style="font-size:13px">Välj ditt namn först, sedan en ledig disk.</span>`
+      : mine ? `<div class="s-row"><span>Du sitter vid <b>${esc(desk(mine)?.name || '')}</b>${atDesk(mine) ? ` · ${atDesk(mine)} kund${atDesk(mine) > 1 ? 'er' : ''} vid disken` : ''}</span><button class="btn sm" data-act="desk-leave">Lämna disken</button></div>`
+      : `<span class="muted" style="font-size:13px">Tryck på en ledig disk för att sätta dig där.</span>`}`;
+}
+function bookHTML(){
+  const list = waiting().filter(t => t.booked && myBrands().includes(t.brand));
+  if (!list.length) return '';
+  return `<div class="panel book-panel"><h3>Bokade kunder i kön (${list.length})</h3>
+    ${list.map(t => { const b = brand(t.brand), p = purposeOf(t); return `<div class="book-item">
+      <div style="min-width:0"><b>${esc(t.name)}</b><div class="sub">${esc(b?.name || '')} · ${esc(p?.label || t.purpose)} · incheckad ${clock(t.createdAt)}</div></div>
+      <button class="btn sm primary" data-act="call" data-id="${t.id}" ${myDesk() ? '' : 'disabled'}>Ropa</button>
+      <div style="grid-column:1/-1">${bookPill(t)}</div></div>`; }).join('')}</div>`;
+}
+/* Personalen varskos: ljud och ruta när en bokad kund checkar in, och när den bokade tiden är inne */
+function bookingAlerts(){
+  if (S.view !== 'personal' || !S.loaded || needsLogin()) return;
+  const now = Date.now(), list = S.tickets.filter(t => t.booked && t.status==='waiting');
+  if (!S.bookSeen){ S.bookSeen = new Set(list.map(t => t.id)); S.bookDue = new Set(list.filter(t => t.bookedAt && t.bookedAt <= now).map(t => t.id)); return; }
+  let msg = '';
+  for (const t of list){
+    const mine = myBrands().includes(t.brand);
+    if (!S.bookSeen.has(t.id)){
+      S.bookSeen.add(t.id);
+      if (mine && !msg) msg = `Bokad kund har checkat in: ${shortName(t.name)}, ${t.bookedAt ? 'bokad ' + clock(t.bookedAt) : 'tid okänd'} (${brand(t.brand)?.name || ''})`;
+    }
+    if (t.bookedAt && t.bookedAt <= now && !S.bookDue.has(t.id)){
+      S.bookDue.add(t.id);
+      if (mine && !msg) msg = `Bokad tid nu: ${shortName(t.name)} kl. ${clock(t.bookedAt)} väntar i kön`;
+    }
+  }
+  if (msg){ toast(msg); if (ensureAudio()) chime(); }
+}
 function staffHTML(){
-  const d = cfg().desks;
   return `<div class="staff">
     <aside class="console">
       <div class="panel">
-        <div class="field"><label class="label" for="s-desk">Min station</label>
-          <select class="input" id="s-desk"><option value="">Välj station…</option>${d.map(x => `<option value="${x.id}" ${x.id===S.staff.desk?'selected':''}>${esc(x.name)}</option>`).join('')}</select></div>
+        <div class="field"><label class="label" for="s-me">Jag är</label>${meField()}</div>
+        <div class="field"><span class="label">Diskar</span><div id="s-desks"></div></div>
         <div class="field"><span class="label">Jag tar kunder från</span>
           <div class="chips" id="s-chips">${cfg().brands.map(b => `<button class="chip" data-act="s-chip" data-id="${b.id}" style="${bvar(b)}" aria-pressed="${myBrands().includes(b.id)}"><span class="dot"></span>${esc(b.name)}</button>`).join('')}</div></div>
         <button class="btn primary call-next" data-act="call-next" id="s-callnext">Ropa nästa kund</button>
       </div>
+      <div id="s-book"></div>
       <div id="s-current"></div>
+      <div class="panel tv-sound-panel">
+        <div class="tv-sound-row"><span><b>Ljud på väntrumsskärmen</b><span class="muted">${cfg().tvSound === false ? 'Av' : 'På'}</span></span>
+          <span class="toggle"><input type="checkbox" id="s-tvsound" data-act="tv-sound" aria-label="Ljud på väntrumsskärmen" ${cfg().tvSound === false ? '' : 'checked'}><span></span></span></div>
+        <button class="btn sm" data-act="tv-test">Testa signalen på TV:n</button>
+      </div>
       <details class="panel" id="s-add-wrap">
         <summary>Lägg till kund manuellt</summary>
         <form id="s-add" class="field" style="gap:10px" autocomplete="off">
@@ -808,17 +960,20 @@ function updateStaff(){
   if ($('#a-purpose') && !$('#a-purpose').options.length) fillPurposeSelect();
   const now = Date.now();
   $('#s-stats').innerHTML = cfg().brands.map(b => {
-    const w = waiting(b.id), longest = w.length ? mins(now - w[0].createdAt) : 0;
+    const w = waiting(b.id), longest = w.length ? mins(now - Math.min(...w.map(t => t.createdAt))) : 0;
     const served = S.tickets.filter(t => t.brand===b.id && t.status==='done').length;
     return `<div class="stat" style="${bvar(b)}"><div class="head"><span class="dot"></span>${esc(b.name)}</div>
       <div class="v num">${w.length}<span class="s"> väntar</span></div>
       <div class="s">${w.length ? `Längst ${longest} min · ` : ''}${served} klara idag · snitt ${Math.round(avgService(b.id))} min</div></div>`;
   }).join('');
 
-  const mine = S.tickets.filter(t => t.desk===S.staff.desk && S.staff.desk && ['called','serving'].includes(t.status)).sort((a,b) => b.calledAt-a.calledAt);
-  $('#s-current').innerHTML = !S.staff.desk ? `<div class="empty">Välj din station för att börja ropa kunder.</div>`
-    : mine.length ? mine.map(t => currentCard(t)).join('') : `<div class="empty">Ingen kund vid ${esc(desk(S.staff.desk)?.name||'')} just nu.</div>`;
-  $('#s-callnext').disabled = !S.staff.desk;
+  const dk = myDesk();
+  $('#s-desks').innerHTML = desksHTML();
+  $('#s-book').innerHTML = bookHTML();
+  const mine = S.tickets.filter(t => dk && t.desk===dk && ['called','serving'].includes(t.status)).sort((a,b) => b.calledAt-a.calledAt);
+  $('#s-current').innerHTML = !dk ? `<div class="empty">Sätt dig vid en disk för att börja ropa kunder.</div>`
+    : mine.length ? mine.map(t => currentCard(t)).join('') : `<div class="empty">Ingen kund vid ${esc(desk(dk)?.name||'')} just nu.</div>`;
+  $('#s-callnext').disabled = !dk;
 
   const groups = { waiting:['waiting'], active:['called','serving'], done:['done','noshow'] };
   const counts = Object.fromEntries(Object.entries(groups).map(([k,v]) => [k, S.tickets.filter(t => v.includes(t.status)).length]));
@@ -826,7 +981,7 @@ function updateStaff(){
   $('#s-tabs').innerHTML = Object.entries(tabs).map(([k,l]) => `<button role="tab" aria-selected="${S.staff.tab===k}" data-act="s-tab" data-id="${k}">${l}<span class="c">${counts[k]}</span></button>`).join('');
 
   let rows = S.tickets.filter(t => groups[S.staff.tab].includes(t.status));
-  rows.sort(S.staff.tab==='waiting' ? (a,b) => a.createdAt-b.createdAt : (a,b) => (b.doneAt||b.calledAt||0)-(a.doneAt||a.calledAt||0));
+  rows.sort(S.staff.tab==='waiting' ? queueOrder :(a,b) => (b.doneAt||b.calledAt||0)-(a.doneAt||a.calledAt||0));
   $('#s-list').innerHTML = !S.loaded && !rows.length ? `<div class="empty">Hämtar kön…</div>`
     : rows.length ? rows.map(rowHTML).join('')
     : `<div class="empty">${S.staff.tab==='waiting' ? 'Ingen väntar. Kunder som checkar in på terminalen dyker upp här direkt.' : S.staff.tab==='active' ? 'Ingen är ropad just nu.' : 'Inga avslutade besök idag än.'}</div>`;
@@ -837,8 +992,11 @@ function currentCard(t){
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="av">${esc(initials(t.name))}</span><span class="pill" style="${t.status==='serving'?'--b:var(--ok-fill)':bvar(b)}">${STATUS[t.status]}${t.status==='called' && (t.callCount||1)>1 ? ` ×${t.callCount}`:''}</span></div>
     <div class="nm">${esc(t.name)}</div>
     <div class="muted">${esc(b?.name||'')} · ${esc(p?.label||'')}${t.regnr ? ` · <span class="reg">${esc(t.regnr)}</span>`:''}${t.phone ? ` · <span style="white-space:nowrap">${fmtPhone(t.phone)}</span>` : ''}</div>
-    <div class="muted" style="font-size:14px">Väntade ${mins((t.calledAt||Date.now()) - t.createdAt)} min · ropad ${clock(t.calledAt)}</div>
-    ${t.status==='called' ? `<div class="muted" style="font-size:14px">På skärmen: ”${esc(callText(t))}”</div>` : ''}
+    ${t.booked ? `<div><span class="bk">${esc(bookState(t).short)}</span></div>` : ''}
+    <div class="muted" style="font-size:14px">Väntade ${mins((t.calledAt||Date.now()) - t.createdAt)} min · ropad ${clock(t.calledAt)}${t.calledBy ? ` av ${esc(t.calledBy)}` : ''}</div>
+    ${t.status==='called' ? (onScreen(t)
+      ? `<div class="muted" style="font-size:14px">Visas på skärmen i 30 sekunder eller tills du trycker Kunden är här: ”${esc(callText(t))}”</div>`
+      : `<div class="muted" style="font-size:14px">Visas inte längre på skärmen. Tryck Ropa igen om kunden inte har kommit.</div>`) : ''}
     <div class="btn-row">${t.status==='called'
       ? `<button class="btn primary sm" data-act="serve" data-id="${t.id}">Kunden är här</button><button class="btn sm" data-act="recall" data-id="${t.id}">Ropa igen</button><button class="btn sm danger" data-act="noshow" data-id="${t.id}">Kom ej</button>`
       : `<button class="btn primary sm" data-act="done" data-id="${t.id}">Avsluta besök</button>`}
@@ -849,14 +1007,14 @@ function currentCard(t){
 function rowHTML(t){
   const b = brand(t.brand), p = purposeOf(t), w = mins((t.status==='waiting' ? Date.now() : (t.calledAt||Date.now())) - t.createdAt);
   let acts = '';
-  if (t.status==='waiting') acts = `<button class="btn sm primary" data-act="call" data-id="${t.id}" ${S.staff.desk?'':'disabled'}>Ropa</button><button class="btn sm ghost" data-act="transfer" data-id="${t.id}">Flytta</button>`;
+  if (t.status==='waiting') acts = `<button class="btn sm primary" data-act="call" data-id="${t.id}" ${myDesk()?'':'disabled'}>Ropa</button><button class="btn sm ghost" data-act="transfer" data-id="${t.id}">Flytta</button>`;
   else if (t.status==='called') acts = `<button class="btn sm" data-act="recall" data-id="${t.id}">Ropa igen</button><button class="btn sm" data-act="serve" data-id="${t.id}">Här</button>`;
   else if (t.status==='serving') acts = `<button class="btn sm" data-act="done" data-id="${t.id}">Avsluta</button>`;
   else if (t.status==='noshow') acts = `<button class="btn sm" data-act="requeue" data-id="${t.id}">Tillbaka i kö</button>`;
   return `<div class="row" style="${bvar(b)}">
     <span class="av">${esc(initials(t.name))}</span>
     <div style="min-width:0"><div class="nm">${esc(t.name)} ${t.demo?'<span class="pill">Exempel</span>':''}</div><div class="sub">${t.regnr?`<span class="reg">${esc(t.regnr)}</span> `:''}${t.source==='staff'?'Manuellt tillagd':'Terminal'} ${clock(t.createdAt)}</div></div>
-    <div class="pcol" style="min-width:0"><div>${esc(p?.label||t.purpose)}</div><div class="sub">${t.status==='waiting' ? esc(b?.name||'') : `${STATUS[t.status]}${t.desk?' · '+esc(desk(t.desk)?.name||''):''}`}</div></div>
+    <div class="pcol" style="min-width:0"><div>${esc(p?.label||t.purpose)}</div><div class="sub">${t.status==='waiting' ? esc(b?.name||'') : `${STATUS[t.status]}${t.desk?' · '+esc(desk(t.desk)?.name||''):''}${t.calledBy?' · '+esc(t.calledBy):''}`}</div>${t.status==='waiting' ? bookPill(t) : ''}</div>
     <span class="wait ${t.status==='waiting' && w>=20?'long':''}">${w} min</span>
     <div class="acts">${acts}</div>
     ${S.staff.transferId===t.id ? transferHTML(t) : ''}
@@ -868,8 +1026,16 @@ function transferHTML(t){
 }
 const T = id => S.tickets.find(t => t.id===id);
 async function callTicket(t){
-  if (!S.staff.desk){ toast('Välj din station först.'); return; }
-  const ok = await write(() => store.update(t.id, { status:'called', desk:S.staff.desk, calledAt:Date.now(), callCount:(t.callCount||0)+1 }), `${shortName(t.name)} ropas till ${desk(S.staff.desk)?.name}`);
+  const dk = myDesk();
+  if (!dk){ toast('Sätt dig vid en disk först.'); return; }
+  await write(() => store.update(t.id, { status:'called', desk:dk, calledBy:S.staff.me, calledAt:Date.now(), callCount:(t.callCount||0)+1 }), `${shortName(t.name)} ropas till ${desk(dk)?.name}`);
+}
+/* Ta en disk. Man sitter vid en disk åt gången, så en tidigare disk blir ledig. */
+async function takeDesk(id){
+  const old = myDesk(), patch = { [id]:{ by:S.staff.me, since:Date.now() } };
+  if (old && old !== id) patch[old] = null;
+  S.staff.takeover = null;
+  await write(() => store.setDesks(patch), `Du sitter vid ${desk(id)?.name}`);
 }
 
 /* ---------- Telefonnummer ---------- */
@@ -902,7 +1068,7 @@ function renderQr(){
   else el.innerHTML = `<span class="muted" style="font-size:11px;overflow-wrap:anywhere;max-width:140px;display:block">${esc(url)}</span>`;
 }
 function notifyFollow(t){
-  try { navigator.vibrate?.([300,150,300,150,300]); } catch {}
+  try { navigator.vibrate?.(CHIME_VIBRATION); } catch {}
   chime();
   if (S.notify && window.Notification?.permission === 'granted'){
     try {
@@ -924,12 +1090,13 @@ function updateFollow(){
     tickClock(); return;
   }
   const b = brand(t.brand), p = purposeOf(t), d = desk(t.desk), dr = dirOf(d);
-  const ahead = waiting(t.brand).filter(x => x.createdAt < t.createdAt).length;
+  const ahead = aheadOf(t);
   let card;
   if (t.status === 'waiting'){
     card = `<div class="f-card" style="${bvar(b)}"><span class="label">Din plats i kön</span>
       ${ahead === 0 ? `<span class="f-big" style="color:var(--b)">Näst på tur</span><span class="muted">Du ropas som nästa kund.</span>`
         : `<span class="f-pos num">${ahead}</span><span class="muted">${ahead === 1 ? '1 kund' : ahead + ' kunder'} före dig · ${waitLabel(estWait(t.brand, ahead))}</span>`}
+      ${t.booked ? `<span class="muted">Du har bokad tid${t.bookedAt ? ' kl. ' + clock(t.bookedAt) : ''} och tas emot före kunder utan bokning.</span>` : ''}
       <span class="muted">${esc(b?.waitText || 'Ta plats i väntrummet')}. Den här sidan säger till när det är din tur.</span></div>`;
   } else if (t.status === 'called'){
     card = `<div class="f-card called" style="--b:var(--ok)"><span class="label gl-label"><span class="gl"></span>Det är din tur${(t.callCount||1) > 1 ? ' – vi ropar igen' : ''}!</span>
@@ -947,7 +1114,7 @@ function updateFollow(){
     : S.alerts
       ? `<div class="f-note"><span class="dot" style="--b:var(--ok-fill)"></span>${S.notify ? 'Notis, ljud och vibration är på' : 'Ljud och vibration är på'} – håll sidan öppen</div>`
       : `<button class="btn primary" data-act="f-notify" style="min-height:54px;font-size:17px">Säg till mig när det är min tur</button>
-         <span class="muted" style="font-size:13px;text-align:center">Mobilen plingar och vibrerar när du ropas, så länge sidan är öppen.</span>`;
+         <span class="muted" style="font-size:13px;text-align:center">Mobilen plingar när du ropas, och vibrerar på Android, så länge sidan är öppen.</span>`;
   el.innerHTML = head + `
     <div class="f-card f-id" style="${bvar(b)}">
       <span class="av">${esc(initials(t.name))}</span>
@@ -960,9 +1127,21 @@ function updateFollow(){
 }
 
 /* ---------- Skärm ---------- */
+/* The screen has no sound button: staff turn the signal on or off for it (config.tvSound).
+   A kiosk browser that allows sound (Raspberry Pi script, Edge kiosk) plays at once; an ordinary
+   browser needs one tap anywhere on the screen before it may play, which ensureAudio() catches. */
+function ensureAudio(){
+  try {
+    S.audio = S.audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (S.audio.state !== 'running') S.audio.resume?.()?.catch?.(() => {});
+    return S.audio.state === 'running';
+  } catch { return false; }
+}
+document.addEventListener('pointerdown', () => { if (S.view === 'skarm' || S.view === 'personal') ensureAudio(); }, true);
 function updateTv(){
   const el = $('#tv'); if (!el) return;
-  const called = S.tickets.filter(t => t.status==='called').sort((a,b) => b.calledAt-a.calledAt).slice(0,6);
+  ensureAudio();
+  const called = S.tickets.filter(onScreen).sort((a,b) => b.calledAt-a.calledAt).slice(0,4);
   const fresh = S.justCalled || new Set(); S.justCalled = null;
   el.innerHTML = `
     <div class="tv-head"><div><span class="label">${greet()} · ${esc(new Date().toLocaleDateString('sv-SE',{weekday:'long',day:'numeric',month:'long'}))}</span><h1>Välkommen fram</h1></div><span class="clock num" data-clock></span></div>
@@ -976,7 +1155,7 @@ function updateTv(){
       <div class="tv-q" style="${bvar(b)}"><div class="top"><h3>${esc(b.name)}</h3><span class="v num">${n}</span></div>
       <span class="s">${esc(b.tagline)} · ${n ? `${n} i kö, ${waitLabel(estWait(b.id, n))}` : 'ingen kö'}</span></div>`; }).join('')}
       <div class="field-foot"><span>En enklare affär.</span>${WM}</div></div>
-    <div class="tv-msg"><span>${esc(cfg().screenMessage||'')}</span>${S.sound ? '<span>Ljud på</span>' : '<button class="btn" data-act="sound">Slå på ljud och uppläsning</button>'}</div>`;
+    <div class="tv-msg"><span>${esc(cfg().screenMessage||'')}</span></div>`;
   tickClock();
 }
 
@@ -998,6 +1177,8 @@ function settingsHTML(){
         <div class="field"><label class="label" for="b${i}c">Färg</label><select class="input" id="b${i}c" data-k="brands.${i}.color" data-rerender>${Object.entries(COLORS).map(([k,l]) => `<option value="${k}" ${k===b.color?'selected':''}>${l}</option>`).join('')}</select></div>
       </div>
       <div class="field"><label class="label" for="b${i}w">Var kunden väntar</label><input class="input" id="b${i}w" data-k="brands.${i}.waitText" value="${esc(b.waitText||'')}"></div>
+      <label style="display:flex;gap:10px;align-items:center;justify-content:space-between;font-weight:600"><span>Fråga om kunden har bokad tid<br><span class="muted" style="font-weight:400;font-size:13px">Kunder med bokad tid går före drop in, och personalen varskos när den bokade tiden är inne.</span></span>
+        <span class="toggle"><input type="checkbox" data-k="brands.${i}.askBooking" ${b.askBooking!==false?'checked':''}><span></span></span></label>
       <div class="field"><span class="label">Syften</span>
         <div class="p-row p-head"><span>Knapptext</span><span>Förklaring</span><span>Förvald disk</span><span>På</span><span></span></div>
         ${b.purposes.map((p,j) => `<div class="p-row">
@@ -1012,17 +1193,25 @@ function settingsHTML(){
     </section>`).join('')}
     <section class="panel">
       <h2>Stationer och diskar</h2>
-      <p class="set-intro" style="margin:0">Platsbeskrivningen och pilen visas på väntrumsskärmen så kunden vet vart den ska gå.</p>
+      <p class="set-intro" style="margin:0">Platsbeskrivningen och pilen visas på väntrumsskärmen så kunden vet vart den ska gå. Ge varje disk ett eget namn, till exempel Utlämning 1, 2 och 3, så visar skärmen exakt vilken disk kunden ska till. Kopiera gör en ny disk med nästa nummer.</p>
       ${c.desks.map((d,i) => `<div class="d-row">
         <input class="input" aria-label="Namn" data-k="desks.${i}.name" value="${esc(d.name)}">
         <input class="input d-loc" aria-label="Platsbeskrivning" data-k="desks.${i}.location" value="${esc(d.location)}">
         <select class="input d-dir" aria-label="Pil på skärmen" data-k="desks.${i}.dir"><option value="">Ingen pil</option>${Object.entries(DIRS).map(([k,[a,l]]) => `<option value="${k}" ${d.dir===k?'selected':''}>${a} ${l.charAt(0).toUpperCase()+l.slice(1)}</option>`).join('')}</select>
-        <button class="btn sm ghost danger" data-act="d-del" data-i="${i}">Ta bort</button></div>`).join('')}
+        <span class="btn-row" style="flex-wrap:nowrap"><button class="btn sm ghost" data-act="d-copy" data-i="${i}" aria-label="Kopiera ${esc(d.name)}">Kopiera</button><button class="btn sm ghost danger" data-act="d-del" data-i="${i}">Ta bort</button></span></div>`).join('')}
       <div><button class="btn sm" data-act="d-add">+ Lägg till station</button></div>
     </section>
     <section class="panel">
+      <h2>Medarbetare</h2>
+      <p class="set-intro" style="margin:0">I personalvyn väljer var och en sitt namn och sätter sig vid en ledig disk. Alla ser vem som sitter var. Den som går ifrån trycker Lämna disken, och kunderna vid disken ligger kvar för den som tar över.</p>
+      ${(c.staffList || []).map((n,i) => `<div class="s-row">
+        <input class="input" aria-label="Namn" data-k="staffList.${i}" maxlength="30" value="${esc(n)}">
+        <button class="btn sm ghost danger" data-act="m-del" data-i="${i}">Ta bort</button></div>`).join('') || '<span class="muted">Inga namn än. Utan lista skriver var och en sitt namn själv.</span>'}
+      <div><button class="btn sm" data-act="m-add">+ Lägg till medarbetare</button></div>
+    </section>
+    <section class="panel">
       <h2>När kunden ropas</h2>
-      <p class="set-intro" style="margin:0">Inropningstexten visas på väntrumsskärmen och i kundens mobil, och läses upp. Du kan använda {halsning}, {namn}, {disk}, {plats} och {foretag}. Namnet och disken lyfts fram, disken i grönt.</p>
+      <p class="set-intro" style="margin:0">Inropningstexten visas på väntrumsskärmen och i kundens mobil. Du kan använda {halsning}, {namn}, {disk}, {plats} och {foretag}. Namnet och disken lyfts fram, disken i grönt.</p>
       <div class="field"><label class="label" for="ct">Inropningstext</label><input class="input" id="ct" data-k="callText" maxlength="160" value="${esc(c.callText || '')}">
         <span class="muted" style="font-size:13px">Till exempel: <span id="ct-prev">${esc(callPreview(c))}</span></span></div>
       <p class="set-intro" style="margin:0"><b>{halsning}</b> väljs efter hur länge kunden har väntat:</p>
@@ -1080,12 +1269,19 @@ document.addEventListener('click', async e => {
   switch(a){
     case 't-brand': {
       S.term.brand = id; const ps = brand(id).purposes.filter(p => p.enabled);
-      if (ps.length === 1){ S.term.purpose = ps[0].id; termGo('details'); } else termGo('purpose');
+      if (ps.length === 1){ S.term.purpose = ps[0].id; termAfterPurpose(); } else termGo('purpose');
       break; }
-    case 't-purpose': S.term.purpose = id; termGo('details'); break;
+    case 't-purpose': S.term.purpose = id; termAfterPurpose(); break;
+    case 't-booked': S.term.pickTime = true; termGo('booking'); break;
+    case 't-dropin': S.term.booked = false; S.term.bookedAt = null; termGo('details'); break;
+    case 't-time': S.term.booked = true; S.term.bookedAt = Number(id) || null; termGo('details'); break;
     case 't-back': {
       const one = brand(S.term.brand)?.purposes.filter(p => p.enabled).length === 1;
-      termGo(S.term.step==='details' && !one ? 'purpose' : 'brand'); break; }
+      const ask = askBooking(brand(S.term.brand));
+      if (S.term.step==='booking' && S.term.pickTime){ S.term.pickTime = false; termGo('booking'); }
+      else if (S.term.step==='details' && ask){ S.term.pickTime = S.term.booked; termGo('booking'); }
+      else termGo(!one && S.term.step!=='purpose' ? 'purpose' : 'brand');
+      break; }
     case 't-reset': termReset(); break;
     case 's-chip': {
       const set = new Set(myBrands()); set.has(id) ? set.delete(id) : set.add(id);
@@ -1095,6 +1291,19 @@ document.addEventListener('click', async e => {
       if (!next){ toast('Ingen väntar i dina köer just nu.'); break; }
       await callTicket(next); break; }
     case 'call': case 'recall': if (t) await callTicket(t); break;
+    case 'desk-take': {
+      if (!S.staff.me){ toast('Välj ditt namn först.'); break; }
+      const o = S.occ[id];
+      if (o?.by && o.by !== S.staff.me){ S.staff.takeover = id; updateStaff(); }
+      else await takeDesk(id);
+      break; }
+    case 'desk-takeover': if (S.staff.takeover) await takeDesk(S.staff.takeover); break;
+    case 'desk-cancel': S.staff.takeover = null; updateStaff(); break;
+    case 'desk-leave': {
+      const dk = myDesk(); if (!dk) break;
+      const left = S.tickets.filter(x => x.desk===dk && ['called','serving'].includes(x.status)).length;
+      await write(() => store.setDesks({ [dk]:null }), `${desk(dk)?.name} är ledig${left ? `. ${left} kund${left > 1 ? 'er' : ''} ligger kvar vid disken för den som tar över` : ''}`);
+      break; }
     case 'serve': await write(() => store.update(id, { status:'serving', servedAt:Date.now() })); break;
     case 'done': await write(() => store.update(id, { status:'done', doneAt:Date.now(), phone:'' }), 'Besöket är avslutat'); break;
     case 'noshow': await write(() => store.update(id, { status:'noshow', doneAt:Date.now() }), 'Markerad som ej på plats. Du hittar kunden under Klara.'); break;
@@ -1105,9 +1314,13 @@ document.addEventListener('click', async e => {
       const [b, p] = $('#tr-'+id).value.split('|');
       S.staff.transferId = null;
       await write(() => store.update(id, { brand:b, purpose:p, status:'waiting', desk:'' }), `Flyttad till ${brand(b)?.name}, platsen i kön behålls`); break; }
-    case 'sound': {
-      try { S.audio = new (window.AudioContext || window.webkitAudioContext)(); S.sound = true; chime(); } catch { toast('Ljud stöds inte på den här skärmen.'); }
-      updateTv(); break; }
+    case 'tv-sound': {
+      const on = cfg().tvSound === false;
+      await write(() => store.saveConfig({ ...cfg(), tvSound:on }), on ? 'Ljudsignalen på väntrumsskärmen är på' : 'Ljudsignalen på väntrumsskärmen är av');
+      break; }
+    case 'tv-test':
+      await write(() => store.saveConfig({ ...cfg(), tvTest:Date.now() }), cfg().tvSound === false ? 'Ljudsignalen är avstängd. Slå på den först.' : 'Signalen spelas på väntrumsskärmen nu');
+      break;
     case 'f-notify': {
       try { S.audio = S.audio || new (window.AudioContext || window.webkitAudioContext)(); S.audio.resume?.(); } catch {}
       S.alerts = true;
@@ -1117,6 +1330,7 @@ document.addEventListener('click', async e => {
         S.notify = perm === 'granted';
       }
       chime();
+      try { navigator.vibrate?.(CHIME_VIBRATION); } catch {}
       toast(S.notify ? 'Klart – mobilen säger till när det är din tur.' : 'Klart – håll sidan öppen så plingar mobilen när det är din tur.');
       updateFollow(); break; }
     case 'p-add': { const b = S.draft.brands[el.dataset.b]; b.purposes.push({ id:'nytt'+uid(), label:'Nytt syfte', hint:'', enabled:true, desk:'' }); markDirty(); renderView(); break; }
@@ -1127,12 +1341,20 @@ document.addEventListener('click', async e => {
       g.push({ upTo:(g.length ? (parseInt(g[g.length-1].upTo) || 0) : 0) + 10, text:'Ny hälsning' }); markDirty(); renderView(); break; }
     case 'g-del': S.draft.greetings.splice(el.dataset.i, 1); markDirty(); renderView(); break;
     case 'd-del': S.draft.desks.splice(el.dataset.i, 1); markDirty(); renderView(); break;
+    case 'd-copy': {
+      const src = S.draft.desks[el.dataset.i], base = src.name.replace(/\s*\d+$/, '');
+      const nums = S.draft.desks.filter(d => d.name.replace(/\s*\d+$/, '') === base).map(d => parseInt((d.name.match(/(\d+)$/) || [])[1]) || 1);
+      S.draft.desks.splice(+el.dataset.i + 1, 0, { ...src, id:'s'+uid(), name:`${base} ${Math.max(...nums) + 1}` });
+      markDirty(); renderView(); break; }
+    case 'm-add': (S.draft.staffList || (S.draft.staffList = [])).push(''); markDirty(); renderView(); setTimeout(() => { const l = document.querySelectorAll('[data-k^="staffList."]'); l[l.length-1]?.focus(); }, 30); break;
+    case 'm-del': S.draft.staffList.splice(el.dataset.i, 1); markDirty(); renderView(); break;
     case 's-revert': S.draft = clone(cfg()); S.dirty = false; renderView(); break;
     case 's-save': {
       const c = S.draft;
       c.brands.forEach(b => { b.prefix = (b.prefix||'').toUpperCase().trim() || b.name[0].toUpperCase(); b.purposes.forEach(p => { if (p.id.startsWith('nytt')) p.id = slug(p.label) + '-' + uid().slice(0,3); }); });
       c.retentionDays = Math.max(1, Math.min(365, parseInt(c.retentionDays) || 30));
       c.callText = String(c.callText || '').trim() || DEFAULT_CONFIG.callText;
+      c.staffList = [...new Set((c.staffList || []).map(n => String(n || '').trim().replace(/\s+/g,' ')).filter(Boolean))];
       c.greetings = (c.greetings || []).map(g => ({ upTo:Math.max(0, parseInt(g.upTo) || 0), text:String(g.text || '').trim() })).filter(g => g.text).sort((a,b) => a.upTo-b.upTo);
       if (await write(() => store.saveConfig(c), 'Inställningarna är sparade')){ S.cfg = clone(c); S.draft = clone(c); S.dirty = false; renderView(); }
       break; }
@@ -1165,7 +1387,13 @@ document.addEventListener('input', e => {
   if (e.target.hasAttribute('data-rerender')) renderView();
 });
 document.addEventListener('change', e => {
-  if (e.target.id==='s-desk'){ S.staff.desk = e.target.value; ls.set('desk', S.staff.desk); updateStaff(); }
+  if (e.target.id==='s-me'){
+    const name = e.target.value.trim().replace(/\s+/g,' ').slice(0,30), dk = myDesk();
+    S.staff.me = name; ls.set('me', name); S.staff.takeover = null;
+    // den som byter namn behåller sin disk under det nya namnet, eller lämnar den om namnet töms
+    if (dk) write(() => store.setDesks({ [dk]: name ? { by:name, since:S.occ[dk]?.since || Date.now() } : null }));
+    updateStaff();
+  }
   if (e.target.id==='a-brand') fillPurposeSelect();
 });
 document.addEventListener('submit', async e => {
@@ -1198,6 +1426,9 @@ async function addDemo(){
       const t = { id:`${S.day}-${uid()}`, day:S.day, seq:seqs[b], brand:b, purpose:bp, name:names[i], regnr:i%2?'':['ABC123','MLK42X','GHT771','RPO55B'][i/2|0],
         status:'waiting', createdAt:now - (names.length-i)*3*60000, source:'terminal', demo:true };
       if (i===0) Object.assign(t, { status:'called', desk:'u1', calledAt:now - 60000, callCount:1 });
+      const Q = 15*60000;   // två bokade kunder: en vars tid är inne, en om en stund
+      if (i===2) Object.assign(t, { booked:true, bookedAt:Math.ceil((now + 10*60000) / Q) * Q });
+      if (i===5) Object.assign(t, { booked:true, bookedAt:Math.floor(now / Q) * Q });
       await store.add(t);
     }
   }, 'Sju exempelkunder är tillagda');
@@ -1215,6 +1446,12 @@ async function addDemo(){
 function tickClock(){ document.querySelectorAll('[data-clock]').forEach(el => el.textContent = clock()); }
 setInterval(() => {
   tickClock();
+  // calls leave the screen after 30 s: redraw when the set of shown calls changes
+  if (S.view==='skarm' || S.view==='terminal' || S.view==='personal'){
+    const sig = S.tickets.filter(onScreen).map(t => t.id).join();
+    if (sig !== S.screenSig){ S.screenSig = sig; renderData(); }
+  }
+  bookingAlerts();
   if (S.view==='terminal' && S.term.step!=='brand'){
     const left = Math.ceil((S.term.resetAt - Date.now())/1000);
     const c = $('#t-count'); if (c) c.textContent = `Skärmen återställs om ${Math.max(0,left)} s`;
@@ -1267,10 +1504,22 @@ tickClock();
     try { t = await store.getTicket(S.followId); } catch {}
     if (t){ S.followDay = t.day; S.followBrand = t.brand; }
   }
+  const bootAt = Date.now();
   store.watchConfig(c => {
     S.cfg = c ? { ...clone(DEFAULT_CONFIG), ...c } : null;
+    // "Testa signalen på TV:n" from the staff view: play once, only for a fresh request
+    const test = c?.tvTest || 0;
+    if (S.view==='skarm' && test > (S.lastTvTest || bootAt) && Date.now() - test < 60000 && cfg().tvSound !== false && ensureAudio()) chime();
+    S.lastTvTest = Math.max(S.lastTvTest || 0, test);
     if (S.view==='installningar'){ if (!S.dirty){ S.draft = clone(cfg()); renderView(); } }
     else if (!(S.view==='terminal' && S.term.step==='details')) renderView();
+  }, () => {});
+  store.watchDesks(o => {
+    const before = myDesk();
+    S.occ = o || {};
+    const lost = before && !myDesk() && S.occ[before]?.by;
+    if (S.view==='personal' && lost) toast(`${S.occ[before].by} har tagit över ${desk(before)?.name}`);
+    if (S.view==='personal' && $('#s-desks')) updateStaff();
   }, () => {});
   if (S.view==='folj' && store.live && !S.followBrand){ S.loaded = true; S.raw = []; mergeTickets(); renderData(); }
   else subscribeTickets();

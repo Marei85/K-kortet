@@ -1,7 +1,7 @@
 /* Site: en Durable Object per anläggning. Håller dagens kö, anläggningens inställningar
    och realtidsanslutningarna till terminal, väntrumsskärm, personal och kunders mobiler. */
 import { DurableObject } from 'cloudflare:workers';
-import { KK, fail, randomHex } from './lib.js';
+import { KK, fail, randomHex, migrateFrom, euStub } from './lib.js';
 
 const OPEN = ['waiting', 'called', 'serving'];
 const MAINTENANCE_EVERY = 6 * 3600e3;
@@ -17,6 +17,16 @@ export class Site extends DurableObject {
     this.tickets = new Map();
     this.hits = [];
     ctx.blockConcurrencyWhile(() => this.load());
+  }
+
+  /* Flytt av äldre data till EU-lagring, se lib.js */
+  migrateFrom(name) { return migrateFrom(this, this.env.SITE, name, () => this.load()); }
+  async exportAll() { return [...(await this.s.list()).entries()]; }
+  async wipe() {
+    for (const ws of this.ctx.getWebSockets()) { try { ws.close(1012, 'Flyttad'); } catch {} }
+    await this.s.deleteAlarm(); await this.s.deleteAll();
+    this.meta = null; this.tickets = new Map();
+    return { ok: true };
   }
 
   async load() {
@@ -264,7 +274,7 @@ export class Site extends DurableObject {
     let m; try { m = JSON.parse(msg); } catch { return; }
     if (m.type === 'ping') return ws.send('{"type":"pong"}');
     if (m.type === 'auth') {
-      const user = await this.env.HUB.get(this.env.HUB.idFromName('hub')).verify(m.token);
+      const user = await (await euStub(this.env.HUB, 'hub')).verify(m.token);
       if (user && (user.role === 'central' || (user.sites || []).includes(this.meta.id))) {
         ws.serializeAttachment({ mode: 'staff', uid: user.id });
         ws.send(JSON.stringify({ type: 'auth', ok: true }));

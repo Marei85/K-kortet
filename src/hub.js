@@ -1,7 +1,7 @@
 /* Hub: en enda central Durable Object för hela bolaget.
    Håller konton, inloggningar, listan över anläggningar och den centrala konfigurationen. */
 import { DurableObject } from 'cloudflare:workers';
-import { KK, fail, isFail, randomHex, sha256, hashPassword, safeEqual, validEmail, PASSWORD_MIN, ROLES } from './lib.js';
+import { KK, euStub, migrateFrom, fail, isFail, randomHex, sha256, hashPassword, safeEqual, validEmail, PASSWORD_MIN, ROLES } from './lib.js';
 
 const SESSION_DAYS = 30;
 const SEED_SITES = ['Kungälv', 'Svedala', 'Linköping', 'Brännbacken'];
@@ -12,7 +12,12 @@ const publicUser = u => ({ id: u.id, email: u.email, name: u.name, role: u.role,
 export class Hub extends DurableObject {
   constructor(ctx, env) { super(ctx, env); this.s = ctx.storage; }
 
-  siteStub(id) { return this.env.SITE.get(this.env.SITE.idFromName(id)); }
+  siteStub(id) { return euStub(this.env.SITE, id); }
+
+  /* Flytt av äldre data till EU-lagring, se lib.js */
+  migrateFrom(name) { return migrateFrom(this, this.env.HUB, name); }
+  async exportAll() { return [...(await this.s.list()).entries()]; }
+  async wipe() { await this.s.deleteAlarm(); await this.s.deleteAll(); return { ok: true }; }
 
   /* ---------- Första uppstart ---------- */
   async setupStatus() { return { needed: !(await this.s.get('setupDone')) }; }
@@ -27,7 +32,7 @@ export class Hub extends DurableObject {
     const sites = [];
     for (const n of SEED_SITES) {
       const site = { id: KK.slug(n), name: n };
-      await this.siteStub(site.id).init(site, KK.DEFAULT_LOCAL, await this.s.get('central'));
+      await (await this.siteStub(site.id)).init(site, KK.DEFAULT_LOCAL, await this.s.get('central'));
       sites.push(site);
     }
     await this.s.put('sites', sites);
@@ -83,7 +88,7 @@ export class Hub extends DurableObject {
     if (!c.brands.length) return fail(400, 'Det måste finnas minst ett företag med tjänster.');
     await this.s.put('central', c);
     const sites = await this.listSites();
-    await Promise.allSettled(sites.map(s => this.siteStub(s.id).setCentral(c)));
+    await Promise.allSettled(sites.map(async s => (await this.siteStub(s.id)).setCentral(c)));
     return { ok: true, central: c };
   }
 
@@ -98,10 +103,10 @@ export class Hub extends DurableObject {
     let local = KK.DEFAULT_LOCAL;
     if (copyFrom) {
       if (!sites.some(s => s.id === copyFrom)) return fail(404, 'Anläggningen att kopiera från finns inte.');
-      local = await this.siteStub(copyFrom).getLocal();
+      local = await (await this.siteStub(copyFrom)).getLocal();
     }
     const site = { id, name };
-    const r = await this.siteStub(id).init(site, local, await this.getCentral());
+    const r = await (await this.siteStub(id)).init(site, local, await this.getCentral());
     if (isFail(r)) return r;
     sites.push(site);
     await this.s.put('sites', sites);
@@ -115,7 +120,7 @@ export class Hub extends DurableObject {
     if (!s) return fail(404, 'Anläggningen finns inte.');
     s.name = name;
     await this.s.put('sites', sites);
-    await this.siteStub(id).setMeta({ id, name });
+    await (await this.siteStub(id)).setMeta({ id, name });
     return { ok: true, site: s };
   }
 

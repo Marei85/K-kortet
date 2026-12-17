@@ -1,14 +1,14 @@
 /* Kökortet – Worker: tar emot alla /api-anrop, kontrollerar inloggning och behörighet
    och skickar vidare till rätt Durable Object. Allt annat är statiska filer i public/. */
-import { json, reply, isFail, canStaff, canSiteAdmin, isCentral } from './lib.js';
+import { json, reply, isFail, canStaff, canSiteAdmin, isCentral, euStub } from './lib.js';
 export { Hub } from './hub.js';
 export { Site } from './site.js';
 
 const MAX_BODY = 64 * 1024;
 const SITE_ID = /^[a-z0-9-]{1,40}$/;
 
-const hubOf = env => env.HUB.get(env.HUB.idFromName('hub'));
-const siteOf = (env, id) => env.SITE.get(env.SITE.idFromName(id));
+const hubOf = env => euStub(env.HUB, 'hub');
+const siteOf = (env, id) => euStub(env.SITE, id);
 const bearer = req => (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
 const deny = (user, what = 'Du har inte behörighet för det här.') => json({ error: user ? what : 'Logga in för att fortsätta.' }, user ? 403 : 401);
 
@@ -20,7 +20,7 @@ async function body(req) {
 }
 
 async function api(req, env, url) {
-  const hub = hubOf(env), m = req.method, parts = url.pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean);
+  const hub = await hubOf(env), m = req.method, parts = url.pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean);
   const user = await (async () => { const t = bearer(req); return t ? hub.verify(t) : null; })();
 
   /* ---- Uppsättning och inloggning ---- */
@@ -55,7 +55,7 @@ async function api(req, env, url) {
     }
     const id = parts[1];
     if (!SITE_ID.test(id || '')) return json({ error: 'Okänd anläggning.' }, 404);
-    const site = siteOf(env, id), action = parts[2];
+    const site = await siteOf(env, id), action = parts[2];
 
     if (!action && m === 'GET') return reply(await site.publicInfo());
     if (!action && m === 'PATCH') return isCentral(user) ? reply(await hub.renameSite(id, (await body(req)).name)) : deny(user);

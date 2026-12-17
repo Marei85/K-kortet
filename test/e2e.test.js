@@ -19,9 +19,23 @@ let server, browser, persist;
 const S = {};   // shared state between steps
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function api(p, { method = 'GET', body, token } = {}) {
-  const res = await fetch(BASE + '/api/' + p, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body && JSON.stringify(body) });
+async function api(p, { method = 'GET', body, token, headers = {} } = {}) {
+  const res = await fetch(BASE + '/api/' + p, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...headers }, body: body && JSON.stringify(body) });
   return { status: res.status, data: await res.json().catch(() => ({})) };
+}
+/* Öppnar en realtidsanslutning och samlar meddelanden */
+function live(site = 'kungalv') {
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/api/sites/${site}/live`), msgs = [], waiters = [];
+  ws.onmessage = e => { const m = JSON.parse(String(e.data)); msgs.push(m); waiters.splice(0).forEach(f => f()); };
+  const until = (pred, ms = 8000) => new Promise((res, rej) => {
+    const check = () => { const m = msgs.find(pred); if (m) { res(m); return true; } };
+    if (check()) return;
+    const t = setTimeout(() => rej(new Error('väntade förgäves på meddelande: ' + JSON.stringify(msgs.map(m => m.type)))), ms);
+    const loop = () => { if (check()) clearTimeout(t); else waiters.push(loop); };
+    waiters.push(loop);
+  });
+  const open = new Promise(r => { ws.onopen = r; });
+  return { ws, msgs, until, open, send: async m => { await open; ws.send(JSON.stringify(m)); }, closed: new Promise(r => { ws.onclose = e => r(e.code); }) };
 }
 /* Mocks for things a headless browser lacks: voices, notifications, vibration, audio */
 const deviceMocks = () => {
@@ -95,10 +109,54 @@ test('väljaren visar anläggningarna, okänd anläggning ger tydligt besked', a
   await page.waitForFunction(() => document.body.innerText.includes('finns inte'));
 });
 
-test('terminalen: incheckning utan inloggning, QR-kod med hemlig länk', async () => {
+test('terminalen måste aktiveras av en administratör, och ingen förblir inloggad', async () => {
   const page = await newPage({ width: 1180, height: 820 });
   S.terminal = page;
   await page.goto(BASE + '/kungalv/#terminal');
+  await page.waitForSelector('#ta-form');
+  await page.fill('#ta-email', ADMIN.email); await page.fill('#ta-pw', 'fel-losenord');
+  await page.click('#ta-form button[type="submit"]');
+  await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('Fel e-post'));
+  await page.fill('#ta-pw', ADMIN.password);
+  await page.click('#ta-form button[type="submit"]');
+  await page.waitForSelector('[data-act="t-brand"][data-id="kvdbil"]');
+  const stored = await page.evaluate(() => ({ key: JSON.parse(localStorage.getItem('kokortet.kungalv.terminalKey')), token: localStorage.getItem('kokortet.token') }));
+  assert.match(stored.key, /^[0-9a-f]{64}$/, 'terminalen har fått en egen nyckel');
+  assert.equal(stored.token, null, 'administratören är inte inloggad på terminalen');
+  S.termKey = stored.key;
+  const list = await api('sites/kungalv/terminals', { token: S.admin });
+  assert.equal(list.status, 200); assert.equal(list.data.length, 1);
+  assert.ok(!JSON.stringify(list.data).includes(S.termKey), 'nyckeln visas aldrig i listan');
+  assert.deepEqual(page.errors, []);
+});
+
+test('incheckning kräver aktiverad terminal och JSON', async () => {
+  const body = { brand: 'kvdbil', purpose: 'ovrigt', name: 'Test Testsson', phone: '46700000000' };
+  const none = await api('sites/kungalv/checkin', { method: 'POST', body });
+  assert.equal(none.status, 401); assert.equal(none.data.code, 'terminal');
+  assert.equal((await api('sites/kungalv/checkin', { method: 'POST', body, headers: { 'x-terminal-key': 'a'.repeat(64) } })).status, 401, 'påhittad nyckel nekas');
+  const plain = await fetch(BASE + '/api/sites/kungalv/checkin', { method: 'POST', headers: { 'content-type': 'text/plain', 'x-terminal-key': S.termKey }, body: JSON.stringify(body) });
+  assert.equal(plain.status, 415, 'formulär från andra webbplatser stoppas');
+  /* en borttagen terminal kan inte längre checka in */
+  const extra = await api('sites/kungalv/terminals', { method: 'POST', token: S.admin, body: { label: 'Extra' } });
+  assert.equal(extra.status, 201);
+  assert.equal((await api('sites/kungalv/checkin', { method: 'POST', body, headers: { 'x-terminal-key': extra.data.key } })).status, 201);
+  assert.equal((await api('sites/kungalv/terminals/' + extra.data.terminal.id, { method: 'DELETE', token: S.admin })).status, 200);
+  assert.equal((await api('sites/kungalv/checkin', { method: 'POST', body, headers: { 'x-terminal-key': extra.data.key } })).status, 401);
+  /* personal kan inte skapa terminaler */
+  const created = await api('users', { method: 'POST', token: S.admin, body: { email: 'tim@example.se', name: 'Tim', role: 'staff', sites: ['kungalv'], password: 'tim-losen-12345' } });
+  assert.equal(created.status, 201);
+  const tim = (await api('login', { method: 'POST', body: { email: 'tim@example.se', password: 'tim-losen-12345' } })).data.token;
+  assert.equal((await api('sites/kungalv/terminals', { method: 'POST', token: tim, body: {} })).status, 403);
+  /* testärendet tas bort så att resten av testerna har en ren kö */
+  const snap = live(); await snap.send({ type: 'auth', token: S.admin });
+  const st = await snap.until(m => m.mode === 'staff');
+  for (const t of st.tickets) await api(`sites/kungalv/tickets/${t.id}/delete`, { method: 'POST', token: S.admin, body: {} });
+  snap.ws.close();
+});
+
+test('terminalen: incheckning utan inloggning, QR-kod med hemlig länk', async () => {
+  const page = S.terminal;
   await page.waitForSelector('[data-act="t-brand"][data-id="kvdbil"]');
   assert.equal((await page.textContent('.t-site')).trim(), 'Kungälv', 'kunden ser vilken anläggning det är');
   await page.click('[data-act="t-brand"][data-id="kvdbil"]');
@@ -118,16 +176,13 @@ test('terminalen: incheckning utan inloggning, QR-kod med hemlig länk', async (
 });
 
 test('publika vyer får aldrig telefonnummer, regnummer eller efternamn', async () => {
-  const msg = await new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/api/sites/kungalv/live`);
-    ws.onmessage = e => { resolve(String(e.data)); ws.close(); };
-    ws.onerror = reject;
-  });
-  const follow = await new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/api/sites/kungalv/live?follow=${S.fid}`);
-    ws.onmessage = e => { resolve(String(e.data)); ws.close(); };
-    ws.onerror = reject;
-  });
+  const pub = live();
+  const msg = JSON.stringify(await pub.until(m => m.type === 'snapshot'));
+  pub.ws.close();
+  const fol = live();
+  await fol.send({ type: 'follow', fid: S.fid });
+  const follow = JSON.stringify(await fol.until(m => m.mode === 'follow'));
+  fol.ws.close();
   for (const m of [msg, follow]) {
     assert.ok(!m.includes('46701112233') && !m.includes('Svensson') && !m.includes('ABC123'), 'inga personuppgifter i publik data');
     assert.ok(!m.includes(S.fid), 'följkoden skickas inte ut');
@@ -251,6 +306,42 @@ test('central admin: gemensam text slår igenom överallt och ny anläggning kop
   assert.equal((await api('sites', { method: 'POST', token: S.admin, body: { name: 'Göteborg' } })).status, 409);
 });
 
+test('personalvyn stängs direkt vid utloggning och avstängning', async () => {
+  await api('users', { method: 'POST', token: S.admin, body: { email: 'lo@example.se', name: 'Lo', role: 'staff', sites: ['kungalv'], password: 'lo-losen-12345' } });
+  const login = () => api('login', { method: 'POST', body: { email: 'lo@example.se', password: 'lo-losen-12345' } }).then(r => r.data);
+  const a = await login(), b = await login();
+  const wa = live(), wb = live();
+  await wa.send({ type: 'auth', token: a.token }); await wb.send({ type: 'auth', token: b.token });
+  await wa.until(m => m.mode === 'staff'); await wb.until(m => m.mode === 'staff');
+  /* utloggning stänger bara den inloggningens vy */
+  assert.equal((await api('logout', { method: 'POST', token: a.token })).status, 200);
+  await wa.until(m => m.type === 'revoked');
+  assert.equal(await wa.closed, 4001);
+  assert.ok(!wb.msgs.some(m => m.type === 'revoked'), 'den andra enheten är kvar');
+  /* avstängt konto: alla vyer stängs och inga fler personuppgifter skickas */
+  await api('users/' + b.user.id, { method: 'PATCH', token: S.admin, body: { disabled: true } });
+  await wb.until(m => m.type === 'revoked');
+  const before = wb.msgs.length;
+  await api('sites/kungalv/tickets', { method: 'POST', token: S.admin, body: { brand: 'kvdbil', purpose: 'lamna', name: 'Hemlig Person', phone: '46709999999' } });
+  await sleep(500);
+  assert.ok(!JSON.stringify(wb.msgs.slice(before)).includes('Hemlig'), 'avstängd användare får inga nya uppgifter');
+});
+
+test('eget lösenordsbyte loggar ut andra enheter och kräver nuvarande lösenord', async () => {
+  const me = (await api('me', { token: S.admin })).data.user;
+  const other = (await api('login', { method: 'POST', body: ADMIN })).data.token;
+  assert.equal((await api('users/' + me.id, { method: 'PATCH', token: S.admin, body: { password: 'nytt-admin-losen-1' } })).status, 403, 'utan nuvarande lösenord');
+  assert.equal((await api('users/' + me.id, { method: 'PATCH', token: S.admin, body: { password: 'nytt-admin-losen-1', currentPassword: ADMIN.password } })).status, 200);
+  ADMIN.password = 'nytt-admin-losen-1';
+  assert.equal((await api('me', { token: other })).status, 401, 'andra enheten är utloggad');
+  assert.equal((await api('me', { token: S.admin })).status, 200, 'den egna enheten är kvar');
+});
+
+test('anläggningar kan inte få reserverade namn', async () => {
+  assert.equal((await api('sites', { method: 'POST', token: S.admin, body: { name: 'API' } })).status, 400);
+  assert.equal((await api('sites', { method: 'POST', token: S.admin, body: { name: 'Brand' } })).status, 400);
+});
+
 test('kontohantering: avstängt konto loggas ut direkt', async () => {
   const users = (await api('users', { token: S.admin })).data;
   const kim = users.find(u => u.email === 'kim@example.se');
@@ -279,6 +370,7 @@ test('kvdbils designsystem: ordmärket laddas och sidan hämtar inget från andr
     assert.equal(res.status, 200, f);
   }
   const page = await newPage({ width: 1180, height: 820 });
+  await page.addInitScript(k => localStorage.setItem('kokortet.kungalv.terminalKey', JSON.stringify(k)), S.termKey);
   const external = [];
   page.on('request', r => { if (!r.url().startsWith(BASE) && !r.url().startsWith('data:')) external.push(r.url()); });
   await page.goto(BASE + '/kungalv/#terminal');

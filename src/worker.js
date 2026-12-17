@@ -13,6 +13,9 @@ const bearer = req => (req.headers.get('authorization') || '').replace(/^Bearer\
 const deny = (user, what = 'Du har inte behörighet för det här.') => json({ error: user ? what : 'Logga in för att fortsätta.' }, user ? 403 : 401);
 
 async function body(req) {
+  /* Bara JSON tas emot. Det stoppar också att andra webbplatser skickar in formulär via besökarens webbläsare. */
+  const type = (req.headers.get('content-type') || '').toLowerCase();
+  if (!type.startsWith('application/json')) throw Object.assign(new Error('bad type'), { status: 415 });
   const text = await req.text();
   if (text.length > MAX_BODY) throw Object.assign(new Error('too large'), { status: 413 });
   if (!text) return {};
@@ -20,15 +23,16 @@ async function body(req) {
 }
 
 async function api(req, env, url) {
+  const ip = req.headers.get('cf-connecting-ip') || '';
   const hub = await hubOf(env), m = req.method, parts = url.pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean);
   const user = await (async () => { const t = bearer(req); return t ? hub.verify(t) : null; })();
 
   /* ---- Uppsättning och inloggning ---- */
   if (parts[0] === 'setup') {
     if (m === 'GET') return reply(await hub.setupStatus());
-    if (m === 'POST') return reply(await hub.setup(await body(req)), 201);
+    if (m === 'POST') return reply(await hub.setup(await body(req), ip), 201);
   }
-  if (parts[0] === 'login' && m === 'POST') { const b = await body(req); return reply(await hub.login(b.email, b.password)); }
+  if (parts[0] === 'login' && m === 'POST') { const b = await body(req); return reply(await hub.login(b.email, b.password, ip)); }
   if (parts[0] === 'logout' && m === 'POST') return reply(await hub.logout(bearer(req)));
   if (parts[0] === 'me' && m === 'GET') return user ? json({ user }) : deny(null);
 
@@ -43,7 +47,7 @@ async function api(req, env, url) {
     if (!user || user.role === 'staff') return deny(user);
     if (parts.length === 1 && m === 'GET') return json(await hub.listUsers(user));
     if (parts.length === 1 && m === 'POST') return reply(await hub.createUser(user, await body(req)), 201);
-    if (parts.length === 2 && m === 'PATCH') return reply(await hub.updateUser(user, parts[1], await body(req)));
+    if (parts.length === 2 && m === 'PATCH') return reply(await hub.updateUser(user, parts[1], await body(req), bearer(req)));
     if (parts.length === 2 && m === 'DELETE') return reply(await hub.deleteUser(user, parts[1]));
   }
 
@@ -66,8 +70,8 @@ async function api(req, env, url) {
       return site.fetch(req);
     }
 
-    /* Incheckning är öppen för alla – det är kunden vid terminalen */
-    if (action === 'checkin' && m === 'POST') return reply(await site.checkin(await body(req), req.headers.get('cf-connecting-ip') || ''), 201);
+    /* Incheckning görs av kunden vid en aktiverad terminal: terminalen skickar sin egen nyckel */
+    if (action === 'checkin' && m === 'POST') return reply(await site.checkin(await body(req), req.headers.get('x-terminal-key') || ''), 201);
 
     /* Allt nedan kräver personal på just den här anläggningen */
     if (!canStaff(user, id)) return deny(user, 'Du har inte behörighet på den här anläggningen.');
@@ -78,6 +82,9 @@ async function api(req, env, url) {
     /* Anläggningsadministratör */
     if (!canSiteAdmin(user, id)) return deny(user, 'Bara administratör för anläggningen kan göra det här.');
     if (action === 'local' && m === 'PUT') return reply(await site.putLocal(await body(req)));
+    if (action === 'terminals' && parts.length === 3 && m === 'GET') return json(await site.terminalList());
+    if (action === 'terminals' && parts.length === 3 && m === 'POST') return reply(await site.createTerminal((await body(req)).label, user), 201);
+    if (action === 'terminals' && parts.length === 4 && m === 'DELETE') return reply(await site.removeTerminal(parts[3]));
     if (action === 'demo' && m === 'POST') return reply(await site.demo(user));
     if (action === 'clear' && m === 'POST') return reply(await site.clear());
   }
@@ -92,7 +99,7 @@ export default {
     try {
       return await api(req, env, url);
     } catch (e) {
-      if (e && e.status) return json({ error: e.status === 413 ? 'För stor förfrågan.' : 'Felaktig förfrågan.' }, e.status);
+      if (e && e.status) return json({ error: e.status === 413 ? 'För stor förfrågan.' : e.status === 415 ? 'Förfrågan måste skickas som JSON.' : 'Felaktig förfrågan.' }, e.status);
       console.error('API-fel', e && e.stack || e);
       return json({ error: 'Något gick fel på servern. Försök igen.' }, 500);
     }

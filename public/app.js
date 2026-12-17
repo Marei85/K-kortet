@@ -34,19 +34,22 @@ const S = {
   term:{ step:'brand', brand:null, purpose:null, result:null, resetAt:0 },
   staff:{ desk:ls.get(siteKey('desk'),''), brands:ls.get(siteKey('brands'),null), tab:'waiting', transferId:null, confirmClear:false },
   draft:null, dirty:false, seen:{}, firstSnap:true, sound:false, audio:null, navOpen:false, followId:null, follow:null, notify:false, alerts:false,
-  user:null, token:ls.get('token',''), authReady:false, users:null, ws:null, wsTries:0
+  user:null, token:ls.get('token',''), authReady:false, users:null, ws:null, wsTries:0,
+  termKey:ls.get(siteKey('terminalKey'),''), terminals:null
 };
 
 /* ---------- Server ---------- */
-async function api(path, { method='GET', body } = {}){
-  const headers = { 'content-type':'application/json' };
-  if (S.token) headers.authorization = 'Bearer ' + S.token;
+/* token: en annan inloggning än sidans egen (används när en terminal aktiveras), headers: extra rubriker */
+async function api(path, { method='GET', body, token, headers:extra } = {}){
+  const own = token === undefined, auth = own ? S.token : token;
+  const headers = { 'content-type':'application/json', ...(extra || {}) };
+  if (auth) headers.authorization = 'Bearer ' + auth;
   let res;
   try { res = await fetch('/api/' + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }); }
   catch { throw Object.assign(new Error('Ingen anslutning till servern. Kontrollera nätverket och försök igen.'), { status:0 }); }
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && S.token && path !== 'login'){ signedOut(); }
-  if (!res.ok) throw Object.assign(new Error(data.error || 'Något gick fel. Försök igen.'), { status:res.status });
+  if (res.status === 401 && own && S.token && path !== 'login' && data.code !== 'terminal'){ signedOut(); }
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Något gick fel. Försök igen.'), { status:res.status, code:data.code });
   return data;
 }
 const siteApi = (path, opts) => api(`sites/${SITE}/${path}`, opts);
@@ -61,15 +64,21 @@ function connectLive(){
   if (!SITE || S.setupNeeded) return;
   try { S.ws?.close(); } catch {}
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const q = S.view === 'folj' && S.followId ? '?follow=' + encodeURIComponent(S.followId) : '';
-  const ws = new WebSocket(`${proto}//${location.host}/api/sites/${SITE}/live${q}`);
+  const ws = new WebSocket(`${proto}//${location.host}/api/sites/${SITE}/live`);
   S.ws = ws;
   const timer = setTimeout(() => { if (!S.loaded) showBanner('Kön går inte att nå just nu. Visningen uppdateras så fort anslutningen är tillbaka.'); }, 10000);
-  ws.onopen = () => { S.wsTries = 0; if (S.token && S.view !== 'folj') ws.send(JSON.stringify({ type:'auth', token:S.token })); };
+  ws.onopen = () => {
+    S.wsTries = 0;
+    /* Följkoden skickas i ett meddelande och syns därför inte i någon adress eller logg */
+    if (S.view === 'folj' && S.followId) ws.send(JSON.stringify({ type:'follow', fid:S.followId }));
+    else if (S.token) ws.send(JSON.stringify({ type:'auth', token:S.token }));
+  };
   ws.onmessage = ev => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     if (m.type === 'snapshot'){ clearTimeout(timer); onSnapshot(m); }
     if (m.type === 'auth' && !m.ok && S.user){ toast('Du har inte behörighet på den här anläggningen.'); }
+    /* Kontot har loggats ut, stängts av eller fått ändrad behörighet: personalvyn stängs direkt */
+    if (m.type === 'revoked' && S.user){ toast('Du har loggats ut.'); signedOut(); }
   };
   ws.onclose = () => {
     clearTimeout(timer);
@@ -92,12 +101,12 @@ function onSnapshot(m){
   else { if (S.mode !== 'staff') S.mode = 'public'; S.called = m.called || []; if (S.mode === 'public') detectCalls(S.called); }
   if (S.view === 'installningar'){ if (cfgChanged && !S.dirty && !S.editUser){ S.draft = null; renderView(); } }
   /* Never redraw the check-in form while a customer is typing in it */
-  else if (S.view === 'terminal' && S.term.step === 'details') return;
+  else if (S.view === 'terminal' && (S.term.step === 'details' || !S.termKey)) return;
   else if (firstCfg || cfgChanged) renderView();
   else renderData();
 }
 function signedOut(){
-  S.token = ''; S.user = null; S.mode = 'public'; S.tickets = []; S.users = null;
+  S.token = ''; S.user = null; S.mode = 'public'; S.tickets = []; S.users = null; S.terminals = null;
   ls.del('token');
   $('#logout').hidden = true; $('#who').hidden = true;
   connectLive();
@@ -300,7 +309,7 @@ function renderView(){
   else if (S.view==='folj') v.innerHTML = `<div class="follow" id="follow"></div>`;
   else if (S.view==='personal') v.innerHTML = staffHTML();
   else if (!isSiteAdmin()) v.innerHTML = `<div class="login"><div class="empty">Inställningarna kan bara ändras av en administratör. Fråga din anläggningsadministratör om du behöver ändra något.</div></div>`;
-  else { if (!S.draft){ S.draft = clone(cfg()); S.dirty = false; } v.innerHTML = settingsHTML(); if (!S.users) loadUsers(); }
+  else { if (!S.draft){ S.draft = clone(cfg()); S.dirty = false; } v.innerHTML = settingsHTML(); if (!S.users) loadUsers(); if (!S.terminals) loadTerminals(); }
   renderData();
   if (S.view==='terminal' && S.term.step==='done') renderQr();
   /* Focus right away – a delayed focus could steal the cursor from a field the customer already tapped */
@@ -314,7 +323,31 @@ function renderData(){
 }
 
 /* ---------- Terminal ---------- */
+function activateHTML(){
+  return `<div class="login"><form id="ta-form">
+    <h2>Aktivera terminalen</h2>
+    <p class="muted" style="margin:0">Den här skärmen är inte aktiverad för <span data-site-name>${esc(S.site?.name || '')}</span> än. En administratör för anläggningen loggar in här en gång. Terminalen får då en egen nyckel, och ingen förblir inloggad.</p>
+    <div class="field"><label class="label" for="ta-label">Namn på terminalen</label><input class="input" id="ta-label" maxlength="40" required value="Terminal entrén"></div>
+    <div class="field"><label class="label" for="ta-email">Administratörens e-post</label><input class="input" id="ta-email" type="email" autocomplete="off" required></div>
+    <div class="field"><label class="label" for="ta-pw">Lösenord</label><input class="input" id="ta-pw" type="password" autocomplete="off" required></div>
+    <button class="btn primary" type="submit">Aktivera</button>
+  </form></div>`;
+}
+async function activateTerminal(e){
+  e.preventDefault();
+  const btn = e.submitter || $('#ta-form button'); btn.disabled = true;
+  let token = '';
+  try {
+    token = (await api('login', { method:'POST', body:{ email:$('#ta-email').value.trim(), password:$('#ta-pw').value }, token:'' })).token;
+    const r = await api(`sites/${SITE}/terminals`, { method:'POST', body:{ label:$('#ta-label').value.trim() }, token });
+    S.termKey = r.key; ls.set(siteKey('terminalKey'), r.key);
+    toast('Terminalen är aktiverad.');
+    termReset();
+  } catch(err){ toast(err.status === 403 ? 'Kontot är inte administratör för den här anläggningen.' : err.message); btn.disabled = false; }
+  finally { if (token) api('logout', { method:'POST', token }).catch(() => {}); }
+}
 function terminalHTML(){
+  if (!S.termKey) return activateHTML();
   const T = S.term, b = brand(T.brand), p = b?.purposes.find(x => x.id===T.purpose);
   const top = `<div class="t-top"><div class="t-where"><span class="t-hello">Välkommen in</span><span class="t-site" data-site-name>${esc(S.site?.name || '')}</span></div><div class="clock num" data-clock></div></div>`;
   const [fn, fh] = T_FIELD[T.step] || T_FIELD.brand, photo = T.step === 'brand' || T.step === 'done';
@@ -396,9 +429,14 @@ async function termSubmit(e){
   const phone = normPhone($('#t-phone').value);
   if (!phone){ toast(phone === '' ? 'Skriv ditt mobilnummer, till exempel 070-123 45 67.' : 'Kontrollera mobilnumret, till exempel 070-123 45 67.'); $('#t-phone').focus(); return; }
   const btn = e.submitter; if (btn) btn.disabled = true;
-  const r = await write(() => siteApi('checkin', { method:'POST', body:{ brand:S.term.brand, purpose:S.term.purpose, name, phone, regnr:reg } }));
-  if (r){ S.term.result = { ...r.ticket, name, ahead:r.ahead }; termGo('done'); }
-  else if (btn) btn.disabled = false;
+  try {
+    const r = await siteApi('checkin', { method:'POST', body:{ brand:S.term.brand, purpose:S.term.purpose, name, phone, regnr:reg }, headers:{ 'x-terminal-key':S.termKey } });
+    S.term.result = { ...r.ticket, name, ahead:r.ahead }; termGo('done');
+  } catch(err){
+    toast(err.message);
+    if (err.code === 'terminal'){ S.termKey = ''; ls.del(siteKey('terminalKey')); termReset(); return; }
+    if (btn) btn.disabled = false;
+  }
 }
 function termReset(){ S.term = { step:'brand', brand:null, purpose:null, result:null, resetAt:0 }; renderView(); }
 
@@ -690,6 +728,7 @@ function settingsHTML(){
       <div>${HERE}</div>
       <div class="field"><label class="label" for="sm">Meddelande på väntrumsskärmen</label><input class="input" id="sm" data-k="screenMessage" value="${esc(c.screenMessage||'')}"></div>
     </section>
+    ${terminalsHTML()}
     ${usersHTML()}
     ${sitesHTML()}
     <section class="panel">
@@ -748,6 +787,22 @@ function sitesHTML(){
       <div class="field"><label class="label" for="sf-copy">Kopiera diskar och inställningar från</label><select class="input" id="sf-copy"><option value="">Börja från standard</option>${S.sites.map(x => `<option value="${esc(x.id)}" ${x.id === SITE ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
       <div><button class="btn primary" type="submit">Lägg till anläggning</button></div>
     </form></section>`;
+}
+function terminalsHTML(){
+  const head = `<h2>Terminaler <span class="scope">${esc(S.site?.name || 'Den här anläggningen')}</span></h2>
+    <p class="set-intro" style="margin:0">Bara aktiverade terminaler kan checka in kunder. Aktivera en ny genom att öppna terminalens adress på iPaden och logga in där en gång som administratör. Ta bort en terminal som har försvunnit eller byts ut.</p>`;
+  if (!S.terminals) return `<section class="panel">${head}<div class="empty">Hämtar terminaler…</div></section>`;
+  const when = t => t ? new Date(t).toLocaleDateString('sv-SE', { day:'numeric', month:'short' }) + ' ' + clock(t) : 'aldrig';
+  return `<section class="panel">${head}
+    <div class="list">${S.terminals.length ? S.terminals.map(t => `<div class="row u-row">
+      <b>${esc(t.label)}</b><span class="muted">Aktiverad ${esc(when(t.createdAt))}</span><span class="muted">Senast använd ${esc(when(t.lastUsed))}</span>
+      <span class="acts"><button class="btn sm ghost danger" data-act="term-del" data-id="${esc(t.id)}">${S.confirmTerm === t.id ? 'Ja, ta bort' : 'Ta bort…'}</button></span></div>`).join('')
+      : '<div class="empty">Inga aktiverade terminaler ännu.</div>'}</div>
+  </section>`;
+}
+async function loadTerminals(){
+  try { S.terminals = await siteApi('terminals'); } catch(e){ S.terminals = []; toast(e.message); }
+  if (S.view === 'installningar') renderView();
 }
 async function loadUsers(){
   try { S.users = await api('users'); } catch(e){ S.users = []; toast(e.message); }
@@ -860,6 +915,10 @@ document.addEventListener('click', async e => {
       const u = S.users?.find(x => x.id === id);
       if (u && await write(() => api('users/' + id, { method:'PATCH', body:{ disabled:!u.disabled } }), u.disabled ? 'Kontot är aktiverat' : 'Kontot är avstängt och utloggat')){ S.editUser = null; loadUsers(); }
       break; }
+    case 'term-del': {
+      if (S.confirmTerm !== id){ S.confirmTerm = id; renderView(); break; }
+      if (await write(() => siteApi('terminals/' + encodeURIComponent(id), { method:'DELETE' }), 'Terminalen är borttagen och kan inte längre checka in kunder')){ S.confirmTerm = null; loadTerminals(); }
+      break; }
     case 'u-del': {
       if (S.confirmDel !== id){ S.confirmDel = id; renderView(); break; }
       if (await write(() => api('users/' + id, { method:'DELETE' }), 'Kontot är borttaget')){ S.editUser = null; S.confirmDel = null; loadUsers(); }
@@ -880,6 +939,7 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('submit', async e => {
   if (e.target.id==='t-form') return termSubmit(e);
+  if (e.target.id==='ta-form') return activateTerminal(e);
   if (e.target.id==='lg-form'){
     e.preventDefault();
     const btn = e.submitter || $('#lg-form button'); btn.disabled = true;
@@ -955,7 +1015,7 @@ tickClock();
 function signedIn(r){
   S.token = r.token; S.user = r.user; ls.set('token', r.token);
   showWho();
-  S.users = null; S.draft = null; S.dirty = false;
+  S.users = null; S.terminals = null; S.draft = null; S.dirty = false;
   if (S.ws?.readyState === 1 && S.view !== 'folj') S.ws.send(JSON.stringify({ type:'auth', token:S.token }));
   else connectLive();
   renderView();

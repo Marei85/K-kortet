@@ -10,7 +10,7 @@ Varje anläggning har egna länkar (`<adress>` är er Cloudflare-adress, till ex
 
 | Enhet | Adress | Inloggning |
 |---|---|---|
-| iPad vid entrén | `https://<adress>/kungalv/#terminal` | Nej |
+| iPad vid entrén | `https://<adress>/kungalv/#terminal` | Aktiveras en gång av administratör (se nedan) |
 | TV i loungen | `https://<adress>/kungalv/#skarm` | Nej (kör i Microsoft Edge för rösten Sofie) |
 | Disk/verkstad | `https://<adress>/kungalv/#personal` | Eget konto |
 | Inställningar | `https://<adress>/kungalv/#installningar` | Administratör |
@@ -18,6 +18,8 @@ Varje anläggning har egna länkar (`<adress>` är er Cloudflare-adress, till ex
 Anläggningar från start: `kungalv`, `svedala`, `linkoping`, `brannbacken`. Fler läggs till under Inställningar → Anläggningar, gärna som kopia av en befintlig.
 
 Logga aldrig in på terminalen eller TV:n. Håll inne det övre högra hörnet i en sekund för att visa menyn.
+
+**Aktivera en terminal:** öppna terminalens adress på iPaden. Första gången visas *Aktivera terminalen*. En administratör för anläggningen skriver in sin e-post och sitt lösenord där en gång. Terminalen får då en egen nyckel som sparas på iPaden, och administratören loggas ut direkt. Bara aktiverade terminaler kan checka in kunder. Under Inställningar → Terminaler syns alla terminaler, och en borttappad eller utbytt iPad tas bort där.
 
 ## Roller
 
@@ -58,11 +60,13 @@ Utseendet följer organisationens designsystem *Kvdbil designsystem* (från kvdb
 
 ## Säkerhet och personuppgifter
 
-- **Lösenord:** hashas med PBKDF2 och 100 000 iterationer. Inloggningen låses i tio minuter efter åtta fel i rad.
-- **Sessioner:** en slumpad nyckel som sparas hashad på servern och gäller i 30 dagar. Den avslutas direkt om kontot stängs av eller ändras.
+- **Lösenord:** hashas med PBKDF2 och 100 000 iterationer. Inloggningen spärras efter upprepade fel: per e-post och adress, per IP-adress och per e-post totalt. Svarstiden är densamma oavsett om kontot finns.
+- **Lagring inom EU:** all data körs och lagras bara i Cloudflares datacenter inom EU (Durable Objects med jurisdiktionen `eu`). Förhandsadresser för nya versioner är avstängda.
+- **Sessioner:** en slumpad nyckel som sparas hashad på servern och gäller i 30 dagar. Den avslutas direkt om kontot loggas ut, stängs av, tas bort eller får ändrad roll eller anläggning. Öppna personalvyer stängs då samtidigt, och kontrolleras dessutom mot inloggningen var tionde minut. Byter man sitt eget lösenord loggas alla andra enheter ut.
+- **Incheckning:** bara aktiverade terminaler kan checka in, med en gräns per terminal och ett tak per anläggning och dag. Servern tar bara emot JSON, vilket stoppar formulär från andra webbplatser.
 - **Behörighet:** varje anrop kontrolleras på servern mot roll och anläggning.
 - **Vad publika vyer får:** terminal, TV och kundens mobil får bara kortnamn (”Anna S.”). Aldrig telefonnummer, regnummer eller efternamn, och aldrig hela kön.
-- **Följlänken:** den i QR-koden är en lång slumpkod som inte går att gissa.
+- **Följlänken:** den i QR-koden är en lång slumpkod som inte går att gissa. Den skickas aldrig i en adress till servern och hamnar därför inte i loggar.
 - **Mobilnummer:** raderas när besöket avslutas. Ärenden som inte avslutats rensas från personuppgifter natten efter, och gamla ärenden raderas automatiskt efter det antal dagar som står under Inställningar (standard 30).
 - **Inga hemligheter i koden:** den enda hemligheten, `SETUP_CODE`, ligger som krypterad hemlighet i Cloudflare.
 
@@ -71,7 +75,7 @@ Utseendet följer organisationens designsystem *Kvdbil designsystem* (från kvdb
 1. Cloudflare → **Workers & Pages** → **Create application** → **Import a repository** → välj GitHub-repot.
    Namnet ska vara **kokortet**, samma som i `wrangler.jsonc`.
 2. När första bygget är klart: Workern → **Settings** → **Variables and Secrets** → **Add**.
-   Typ **Secret**, namn `SETUP_CODE`, och en lång kod som du själv väljer. Spara.
+   Typ **Secret**, namn `SETUP_CODE`, och en kod på minst 16 tecken som du själv väljer. Spara. Startkoden spärras efter tio felaktiga försök per timme.
 3. Öppna `https://<adress>/`. Ange startkoden och skapa den första centrala administratören.
    De fyra anläggningarna skapas automatiskt.
 

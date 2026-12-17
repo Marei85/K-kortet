@@ -8,9 +8,9 @@ export const json = (data, status = 200) => new Response(JSON.stringify(data), {
 });
 
 /* Durable Object methods return errors as values so the HTTP status survives the RPC boundary */
-export const fail = (status, error) => ({ __fail: true, status, error });
+export const fail = (status, error, code) => ({ __fail: true, status, error, ...(code ? { code } : {}) });
 export const isFail = r => !!(r && r.__fail);
-export const reply = (r, okStatus = 200) => isFail(r) ? json({ error: r.error }, r.status) : json(r, okStatus);
+export const reply = (r, okStatus = 200) => isFail(r) ? json({ error: r.error, ...(r.code ? { code: r.code } : {}) }, r.status) : json(r, okStatus);
 
 const enc = new TextEncoder();
 export const toHex = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');

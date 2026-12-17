@@ -1,11 +1,14 @@
 /* Site: en Durable Object per anläggning. Håller dagens kö, anläggningens inställningar
    och realtidsanslutningarna till terminal, väntrumsskärm, personal och kunders mobiler. */
 import { DurableObject } from 'cloudflare:workers';
-import { KK, fail, randomHex, migrateFrom, euStub } from './lib.js';
+import { KK, fail, randomHex, sha256, migrateFrom, euStub } from './lib.js';
 
 const OPEN = ['waiting', 'called', 'serving'];
 const MAINTENANCE_EVERY = 6 * 3600e3;
-const RATE_WINDOW = 5 * 60e3, RATE_PER_IP = 30, RATE_PER_SITE = 120;
+const RATE_WINDOW = 5 * 60e3;
+/* Gränser: per terminal, per medarbetare och totalt per dag, så att ingen kan fylla kön eller göra systemet trögt */
+const RATE_PER_TERMINAL = 40, RATE_PER_STAFF = 60, MAX_TICKETS_PER_DAY = 600, MAX_TERMINALS = 50;
+const STAFF_RECHECK = 10 * 60e3;   /* personalens anslutning kontrolleras mot inloggningen minst var tionde minut */
 const DEMO_NAMES = ['Anna Svensson', 'Johan Lind', 'Fatima Rahimi', 'Erik Nilsson', 'Maria Holm', 'Ali Karimi', 'Sara Ek'];
 const DEMO_PLAN = [['kvdbil', 'hamta'], ['autoexperten', 'inlamning'], ['kvdbil', 'provkor'], ['carglass', 'inlamning'], ['kvdbil', 'lamna'], ['autoexperten', 'upphamtning'], ['kvdbil', 'ovrigt']];
 
@@ -16,6 +19,7 @@ export class Site extends DurableObject {
     this.day = null;
     this.tickets = new Map();
     this.hits = [];
+    this.terminals = new Map();
     ctx.blockConcurrencyWhile(() => this.load());
   }
 
@@ -32,6 +36,8 @@ export class Site extends DurableObject {
   async load() {
     [this.meta, this.local, this.central] = await Promise.all(['meta', 'local', 'central'].map(k => this.s.get(k)));
     this.day = null;
+    this.terminals = new Map();
+    for (const t of (await this.s.list({ prefix: 'term:' })).values()) this.terminals.set(t.hash, t);
     await this.loadDay();
     if (this.meta && !(await this.s.getAlarm())) await this.s.setAlarm(Date.now() + 60e3);
   }
@@ -123,12 +129,45 @@ export class Site extends DurableObject {
     return out;
   }
 
-  rateOk(ip) {
+  rateOk(who, max) {
     const now = Date.now();
     this.hits = this.hits.filter(h => now - h.at < RATE_WINDOW);
-    if (this.hits.length >= RATE_PER_SITE || this.hits.filter(h => h.ip === ip).length >= RATE_PER_IP) return false;
-    this.hits.push({ ip, at: now });
+    if (this.hits.filter(h => h.who === who).length >= max) return false;
+    this.hits.push({ who, at: now });
     return true;
+  }
+
+  dayFull() { return this.tickets.size >= MAX_TICKETS_PER_DAY; }
+
+  /* ---------- Terminaler: varje incheckningsskärm har en egen nyckel ---------- */
+  terminalList() {
+    return [...this.terminals.values()].map(({ hash, ...t }) => t).sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  async createTerminal(label, user) {
+    const g = await this.guard(); if (g) return g;
+    if (this.terminals.size >= MAX_TERMINALS) return fail(409, 'Anläggningen har redan max antal terminaler. Ta bort en gammal först.');
+    label = String(label || '').trim().slice(0, 40) || 'Terminal';
+    const key = randomHex(32), hash = await sha256(key);
+    const t = { id: randomHex(6), label, hash, createdAt: Date.now(), createdBy: user.id, lastUsed: 0 };
+    this.terminals.set(hash, t);
+    await this.s.put('term:' + t.id, t);
+    return { key, terminal: { id: t.id, label } };
+  }
+
+  async removeTerminal(id) {
+    const t = [...this.terminals.values()].find(x => x.id === id);
+    if (!t) return fail(404, 'Terminalen finns inte.');
+    this.terminals.delete(t.hash);
+    await this.s.delete('term:' + t.id);
+    return { ok: true };
+  }
+
+  async terminalFor(key) {
+    if (typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key)) return null;
+    const t = this.terminals.get(await sha256(key));
+    if (t && Date.now() - (t.lastUsed || 0) > 3600e3) { t.lastUsed = Date.now(); await this.s.put('term:' + t.id, t); }
+    return t || null;
   }
 
   async newTicket(fields) {
@@ -152,17 +191,22 @@ export class Site extends DurableObject {
     return { brand: b.id, purpose: p.id, name, phone, regnr };
   }
 
-  async checkin(d = {}, ip = '') {
+  async checkin(d = {}, terminalKey = '') {
     const g = await this.guard(); if (g) return g;
-    if (!this.rateOk(ip)) return fail(429, 'Många incheckningar just nu. Vänta en minut och försök igen.');
+    const term = await this.terminalFor(terminalKey);
+    if (!term) return fail(401, 'Den här terminalen är inte aktiverad. Be en administratör aktivera den.', 'terminal');
+    if (!this.rateOk('t:' + term.id, RATE_PER_TERMINAL)) return fail(429, 'Många incheckningar just nu. Vänta en minut och försök igen.');
+    if (this.dayFull()) return fail(429, 'Kön är full för i dag. Gå fram till disken så hjälper vi dig.');
     const e = this.validEntry(d, { phoneRequired: true }); if (e.__fail) return e;
-    const t = await this.newTicket({ ...e, source: 'terminal' });
+    const t = await this.newTicket({ ...e, source: 'terminal', terminal: term.id });
     this.broadcast();
     return { ticket: { ...this.pub(t), fid: t.fid }, ahead: this.aheadOf(t) };
   }
 
   async staffAdd(d = {}, user) {
     const g = await this.guard(); if (g) return g;
+    if (!this.rateOk('u:' + user.id, RATE_PER_STAFF)) return fail(429, 'Du har lagt till många kunder på kort tid. Vänta en stund.');
+    if (this.dayFull()) return fail(429, 'Kön är full för i dag.');
     const e = this.validEntry(d, { phoneRequired: false }); if (e.__fail) return e;
     const t = await this.newTicket({ ...e, source: 'staff', addedBy: user.id });
     this.broadcast();
@@ -260,10 +304,9 @@ export class Site extends DurableObject {
     await this.loadDay();
     if (!this.meta) return new Response('Anläggningen finns inte', { status: 404 });
     if (req.headers.get('Upgrade') !== 'websocket') return new Response('Förväntade WebSocket', { status: 426 });
-    const fid = (new URL(req.url).searchParams.get('follow') || '').slice(0, 64);
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
-    const a = { mode: fid ? 'follow' : 'public', fid };
+    const a = { mode: 'public' };
     server.serializeAttachment(a);
     server.send(JSON.stringify(this.snapshot(a)));
     return new Response(null, { status: 101, webSocket: client });
@@ -273,14 +316,51 @@ export class Site extends DurableObject {
     await this.loadDay();
     let m; try { m = JSON.parse(msg); } catch { return; }
     if (m.type === 'ping') return ws.send('{"type":"pong"}');
+    /* Kundens mobil: följkoden skickas i ett meddelande, inte i adressen, så att den inte hamnar i loggar */
+    if (m.type === 'follow') {
+      const fid = /^[0-9a-f]{32}$/.test(String(m.fid || '')) ? m.fid : '';
+      const a = { mode: fid ? 'follow' : 'public', fid };
+      ws.serializeAttachment(a);
+      return ws.send(JSON.stringify(this.snapshot(a)));
+    }
     if (m.type === 'auth') {
-      const user = await (await euStub(this.env.HUB, 'hub')).verify(m.token);
+      const token = typeof m.token === 'string' ? m.token.slice(0, 128) : '';
+      const user = token && await (await euStub(this.env.HUB, 'hub')).verify(token);
       if (user && (user.role === 'central' || (user.sites || []).includes(this.meta.id))) {
-        ws.serializeAttachment({ mode: 'staff', uid: user.id });
+        ws.serializeAttachment({ mode: 'staff', uid: user.id, sk: await sha256(token), chk: Date.now() });
         ws.send(JSON.stringify({ type: 'auth', ok: true }));
         ws.send(JSON.stringify(this.snapshot({ mode: 'staff' })));
       } else ws.send(JSON.stringify({ type: 'auth', ok: false }));
     }
+  }
+
+  /* Anropas från Hub när ett konto loggas ut, stängs av, tas bort eller får ändrad behörighet */
+  async revoke({ uid, keys } = {}) {
+    let n = 0;
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment() || {};
+      if (a.mode !== 'staff' || a.uid !== uid || (Array.isArray(keys) && !keys.includes(a.sk))) continue;
+      this.endStaff(ws); n++;
+    }
+    return { ok: true, closed: n };
+  }
+
+  endStaff(ws) {
+    ws.serializeAttachment({ mode: 'public' });
+    try { ws.send(JSON.stringify({ type: 'revoked' })); ws.close(4001, 'Utloggad'); } catch {}
+  }
+
+  /* Säkerhetsnät: personalens anslutningar kontrolleras mot inloggningen med jämna mellanrum */
+  async recheckStaff() {
+    const stale = this.ctx.getWebSockets().filter(ws => { const a = ws.deserializeAttachment() || {}; return a.mode === 'staff' && Date.now() - (a.chk || 0) > STAFF_RECHECK; });
+    if (!stale.length) return;
+    const hub = await euStub(this.env.HUB, 'hub');
+    await Promise.all(stale.map(async ws => {
+      const a = ws.deserializeAttachment() || {};
+      const user = a.sk ? await hub.verifyKey(a.sk) : null;
+      if (user && user.id === a.uid && (user.role === 'central' || (user.sites || []).includes(this.meta.id))) ws.serializeAttachment({ ...a, chk: Date.now() });
+      else this.endStaff(ws);
+    }));
   }
 
   async webSocketClose(ws, code) { try { ws.close(code, 'closing'); } catch {} }
@@ -296,7 +376,10 @@ export class Site extends DurableObject {
     return { ...base, called: all.filter(t => t.status === 'called').sort((x, y) => y.calledAt - x.calledAt).slice(0, 8).map(t => this.pub(t)) };
   }
 
-  broadcast() {
+  broadcast() { this.sendAll().catch(e => console.error('Utskick misslyckades', e && e.message)); }
+
+  async sendAll() {
+    await this.recheckStaff();
     const cache = {};
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment() || { mode: 'public' };
@@ -310,14 +393,22 @@ export class Site extends DurableObject {
     await this.loadDay();
     if (!this.meta) return;
     const cutoff = KK.dayStr(Date.now() - ((this.central && this.central.retentionDays) || 30) * 864e5);
-    for (const [k, t] of await this.s.list({ prefix: 't:' })) {
-      if (t.day < cutoff) { await this.s.delete(k); continue; }
-      if (t.day < this.day && (t.phone || OPEN.includes(t.status))) {
-        t.phone = '';
-        if (OPEN.includes(t.status)) t.status = 'expired';
-        await this.s.put(k, t);
+    let after;
+    for (;;) {   /* i omgångar, så att gallringen klarar stora mängder */
+      const page = await this.s.list({ prefix: 't:', limit: 500, ...(after ? { startAfter: after } : {}) });
+      if (!page.size) break;
+      for (const [k, t] of page) {
+        after = k;
+        if (t.day < cutoff) { await this.s.delete(k); continue; }
+        if (t.day < this.day && (t.phone || OPEN.includes(t.status))) {
+          t.phone = '';
+          if (OPEN.includes(t.status)) t.status = 'expired';
+          await this.s.put(k, t);
+        }
       }
+      if (page.size < 500) break;
     }
+    await this.recheckStaff();
     for (const k of (await this.s.list({ prefix: 'seq:' })).keys()) if (k.split(':')[1] < this.day) await this.s.delete(k);
     await this.s.setAlarm(Date.now() + MAINTENANCE_EVERY);
   }
